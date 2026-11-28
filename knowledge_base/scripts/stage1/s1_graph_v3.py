@@ -30,9 +30,10 @@ explanation; else unexplained.
 Step-2g g3 node (28 Nov, user-approved plan claude/elongation_and_pelvic_fix_plan_2026-11-28.md, B2): an unresolved sex-class dispute
 is kept by 2g as one neutral node 'pelvic_reproductive_unresolved' (npz u0_core). Here it is a usable whole organ for LOCATION only
 (host_cat 'unresolved'): it can host candidates (core region, member 'unexplained' unless V applies), it never gives an R explanation
-(its boundary is not one organ's boundary; nor W). Its overlap with another usable whole organ's territory is a contested region whose
-category is the KB relation shared by all of the node's member whole organs with that organ (else other_edge); the overlap is removed
-from both cores, as 2g does for contested pairs. Scans without the node are unchanged.
+(its boundary is not one organ's boundary; nor W). Node yields (G-j fix, user 28 Nov, option 1): the node is an uncertainty region whose
+members passed only single-mask checks, so wherever it overlaps the territory of a usable whole organ (which passed the full joint
+checks) those voxels belong to that organ alone: node core = node territory = node minus every other usable territory; other organs'
+cores and territories are untouched and no contested region is created with the node. Scans without the node are unchanged.
 Fragment groups: candidates within tau = max(5 mm, largest spacing) sharing the dominant whole organ (or both outside organs).
 Group decision: pruned if every member is V/W/R; uncertain if any member is U-* or members are partly explained; kept otherwise.
 
@@ -220,9 +221,12 @@ def one(kb, ds, case, tf):
         if t is not None: W_terr[wk] = (W_terr[wk] | t) if wk in W_terr else t
         W_cat[wk] = kb.entities.get(whole_of(kb, o['entity']), {}).get('category'); W_ent[wk] = whole_of(kb, o['entity'])
     node = unpack_bx(z, 'u0_core', off, crop)
+    if node is not None:                                               # g3 node yields to every usable organ territory (G-j)
+        nm_ = node.m.copy()
+        for t in W_terr.values(): nm_ &= ~t.win(node.sl)
+        node = Bx(node.sl, nm_, shp) if nm_.any() else None
     if node is not None:
         W_terr[NODE] = node; W_cat[NODE] = 'unresolved'
-        node_wholes = sorted({whole_of(kb, e) for e in ((meta.get('unresolved') or {}).get('entities') or [])})
     EXc = np.zeros(shp, bool); anyterr = np.zeros(shp, bool)
     for o in excluded:
         c = unpack_bx(z, f"o{o['i']}_core", off, crop); t = unpack_bx(z, f"o{o['i']}_terr", off, crop)
@@ -254,19 +258,8 @@ def one(kb, ds, case, tf):
         if cat in ('supply_drain', 'vessel_vessel'):
             for w in (wa, wb):
                 if W_cat.get(w) in VES: Cves[w] = (Cves[w] | m) if w in Cves else m
-    if node is not None:                                               # g3 node: contested overlaps, then its core
-        ncore = node
-        for w, t in list(W_terr.items()):
-            if w == NODE: continue
-            ov_ = t.win(node.sl) & node.m
-            if not ov_.any(): continue
-            cats = {category(kb, e, W_ent[w]) for e in node_wholes}
-            cat = cats.pop() if len(cats) == 1 else 'other_edge'
-            cat = 'other_edge' if cat == 'same_entity' else cat
-            C[cat][node.sl] |= ov_
-            ncore = Bx(ncore.sl, ncore.m & ~ov_, shp)
-            if w in W_core: W_core[w] = Bx(W_core[w].sl, W_core[w].m & ~Bx(node.sl, ov_, shp).win(W_core[w].sl), shp)
-        if ncore.m.any(): W_core[NODE] = ncore
+    if node is not None:                                               # g3 node core = its yielded territory
+        W_core[NODE] = node
     core_any = np.zeros(shp, bool)
     for c in W_core.values(): core_any[c.sl] |= c.m
     maxsp = max(sp); tau = max(5.0, maxsp); edge_mm = max(2.0, float(np.sqrt(sum(s * s for s in sp))))
