@@ -39,23 +39,23 @@ Please provide an abstract of no more than 300 words. Your abstract should expla
     \includegraphics[width=\linewidth]{figs/pipeline.pdf}
     \caption{Pan-cancer multi-agent tumor segmentation and reasoning. Given a scan $X$ and a user-given cancer type $C$,
     pluggable segmentation agents produce tumor and anatomy masks, guided by a scan-specific prompt plan $K_C$ derived from
-    the pan-cancer knowledge base $K$. Stage~1 localizes tumors: set-based reasoning turns the masks into anchors with host
-    candidates, support levels and candidate extents; the host is inferred from anatomy as a credible set, existence is tested
-    against expert likelihoods, and an extent is chosen among the agents' outlines. Stage~2 segments each localized tumor
+    the pan-cancer knowledge base $K$. Stage~1 localizes tumors: it builds an anatomical graph of the scan (organ nodes checked
+    against the knowledge base; the agents' candidates and their relations to the organs) and decides each group of
+    candidates with a classifier trained on public expert-annotated scans. Stage~2 segments each localized tumor
     voxel by voxel with a Bayesian model whose priors come from stage~1 and from expert annotations.
-    [figure to be updated for stage 2]}
+    [figure to be updated for stages 1 and 2]}
     \label{fig:pipeline}
 \end{figure*}
 
 Given a scan $X$ and its cancer type $C$, the framework runs in two stages (Fig.~\ref{fig:pipeline}). Pluggable
 segmentation agents propose tumors and anatomy (Section~\ref{sec:agents}). Stage~1 \emph{localizes} the tumors: it
-reasons over the agents' masks and an anatomical knowledge base to decide, for each candidate, whether it is a tumor,
-which organ hosts it and which of the agents' outlines delineates it (Section~\ref{sec:conditional_reasoning}). Stage~2
+builds an anatomical graph from the agents' masks and the knowledge base and decides, for each group of candidates, whether
+it is a tumor and which organ hosts it (Section~\ref{sec:conditional_reasoning}). Stage~2
 \emph{segments} each localized tumor voxel by voxel (Section~\ref{sec:stage2}). Three principles hold throughout.
-(i)~Every likelihood, prior and threshold is estimated on public expert annotations, never on agent outputs or on the
-evaluated cohort. (ii)~No rule names a cancer type, an agent or a dataset, and patient sex is never used. (iii)~Early steps
-generate candidates and decide only what is impossible; competing explanations stay open until the image has been
-consulted. Rules, constants and their sources are given in the appendices.
+(i)~Truth always comes from public expert annotations: agent outputs on those scans supply feature values only, and
+nothing is fitted on the evaluated cohort. (ii)~No rule names a cancer type, an agent or a dataset; patient sex is never
+used, and acquisition parameters are never used as evidence. (iii)~Building the graph only reports facts; all
+interpretation happens in the decision, and every step runs identically for each agent. Rules, constants and their sources are given in the appendices.
 
 \subsection{Segmentation agents and knowledge base}
 \label{sec:agents}
@@ -100,129 +100,200 @@ The knowledge base $K$ is a curated, image-independent graph of 204 anatomical e
 (containment, adjacency, spatial priors with direction and distance, lymphatic drainage), with unary attributes per
 entity (volume range, number of components, side, vertebral span; Fig.~\ref{fig:kb_graph}). For each cancer type it gives
 the \emph{expected host list} $\mathcal{H}_C=\{(h,\kappa_h)\}$: the primary organ, the organs at risk of local invasion
-(derived from staging-tagged relations) and common distant sites. $\mathcal{H}_C$ decides which organs are host
-candidates; it does not weight them. For each scan, a deterministic planner turns $K$, the TotalSegmentator output and the
+(derived from staging-tagged relations) and common distant sites. The planner uses $\mathcal{H}_C$ to prompt
+VoxTell; the stage-1 decision does not use it. For each scan, a deterministic planner turns $K$, the TotalSegmentator output and the
 initial tumor masks into the VoxTell prompt plan $K_C$: organ prompts that complete the anatomy and one tumor prompt per
 expected host in view (Appendix~\ref{sec:kb_planning}).
 
-\subsection{Stage 1: conditional probabilistic anatomical reasoning}
+\subsection{Stage 1: anatomical graph and candidate decision}
 \label{sec:conditional_reasoning}
-\begin{figure}
-    \centering
-    \IfFileExists{figs/PGM.png}{\includegraphics[width=1\linewidth]{figs/PGM.png}}{\fbox{\parbox{0.9\linewidth}{\centering figs/PGM.png not found}}}
-    \caption{Conditional probabilistic anatomical reasoning. Each tumor candidate needs two kinds of reasoning, both grounded
-    in the image: \emph{host} (which organ it belongs to, and that organ's normal tissue) and \emph{tumor} (whether it is a
-    tumor and what its extent is). The host and its normal tissue are inferred first; the tumor is tested against expert
-    likelihoods given them.}
-    \label{fig:pgm}
-\end{figure}
-
-\paragraph{Anatomy.} Organ masks are not taken at face value. Each mask receives a confidence
-$\mu(A_{k,o})\in\{0,\tfrac12,1\}$ from the organ--organ relations of $K$: $0$ for a corrupt or impossible mask, $\tfrac12$
-for a mask that violates a normal-anatomy expectation that disease can cause, $1$ otherwise. Disagreement between agents is
-kept: each organ has a \emph{core}, an \emph{uncertain boundary} and \emph{contested} regions,
-\begin{equation}
-\label{eq:organ_reference}
-\hat H_o=\textstyle\bigcap_{k:\,\mu(A_{k,o})=\mu^{\max}_o}A_{k,o}\setminus\bigcup_{o'}C_{o,o'},\qquad
-B_o=\Bigl(\textstyle\bigcup_{k:\,\mu(A_{k,o})>0}A_{k,o}\Bigr)\setminus\bigl(\hat H_o\cup\textstyle\bigcup_{o'}C_{o,o'}\bigr),
-\end{equation}
-where $C_{o,o'}$ is the overlap of masks of two organs that $K$ does not relate by containment; the territory is
-$\Theta_o=\hat H_o\cup B_o\cup\bigcup_{o'}C_{o,o'}$. An expected organ without a usable mask is \emph{unsegmented} and
-represented by its knowledge-base region (where it could lie); an organ mostly outside the scan is out of view and is not a
-host. The anatomy is a deterministic function of the organ masks and $K$, and is \emph{cut} from the tumor model
-\cite{liu2009modularization,plummer2015cuts,jacob2017better}: tumor inference never reshapes an organ.
-
-\paragraph{Set-based units.} Reasoning acts on sets produced by the agents, never on redrawn voxels.
-A \emph{claim} is a connected component of one agent's tumor mask from one prompt. An \emph{anchor} $a$ is a component of
-the voxels claimed by at least two agents (\emph{two-agent anchor}), or a component of one agent's claims that overlaps no
-two-agent anchor (\emph{single-agent anchor}). The \emph{outlines} $\Omega_a$ of $a$ are the claims that overlap it; a part
-joined to $a$ only through a narrow neck becomes an anchor of its own (a \emph{lobe}), so support is not transferred along
-a bridge. A \emph{lesion} $L$ groups anchors within $10$\,mm of each other. Its \emph{host candidates} $\mathcal{H}_L$ are the
-expected hosts in view and any segmented organ to which the anatomy points (closer to the lesion than every expected host,
-or holding the largest share of it). Details are in Appendix~\ref{sec:tumor_details}.
-
-\paragraph{Formulation.} For each anchor we infer its host $h_a\in\mathcal{H}_{L_a}$, whether it is a tumor ($z_a$), and its
-extent $\xi_a$, chosen from candidate extents built from its outlines,
-\begin{equation}
-\label{eq:extents}
-\mathcal{X}_a=\Bigl\{\,a,\;\;\omega\ (\omega\in\Omega_a),\;\;U_a=\textstyle\bigcup_{\omega\in\Omega_a}\omega,\;\;
-U_a\setminus\bigcup_{o\notin\mathcal{H}_{L_a}}\hat H_{o}\Bigr\},
-\end{equation}
-from the agreed core, through each agent's reading, to their union with and without its leaks into organs that are not
-hosts. With $N$ the normal model (the host and its normal tissue) and $T$ the tumor model (existence and extent), the
-target is
-\begin{equation}
-\label{eq:conditional_joint}
-p(T,N\mid c_a,X)=p(T\mid N,c_a,X)\;p(N\mid c_a,X),
-\end{equation}
-with $c_a=(a,\Omega_a,\mathcal{H}_{L_a})$. The two factors are treated according to what expert annotations can estimate.
-
-\emph{Normal model.} The host is inferred from anatomy alone by a choice model over the candidates,
-\begin{equation}
-\label{eq:normal_model}
-P(h\mid L)=\frac{\exp\bigl(\beta^\top\phi_h(L)\bigr)}{\sum_{h'\in\mathcal{H}_{L}}\exp\bigl(\beta^\top\phi_{h'}(L)\bigr)},
-\end{equation}
-with compatibility features $\phi_h$ (overlap with core and territory, boundary contact, position, mask confidence, distance;
-Eq.~\eqref{eq:compat}) and weights $\beta$ fitted on expert tumors of known origin. Because the site of a tumor often cannot
-be settled from the image, the host is reported as a \emph{credible set} $\mathcal{S}_L$, the smallest set of candidates
-with probability at least $1-\alpha$. The normal tissue $\mathcal{N}_h$ of a host is its core without any agent's claim. The image does not re-rank the hosts:
-evidence is computed against each host's own normal tissue, so evidence under different hosts concerns different data.
-
-\emph{Tumor model.} How often an agent's candidate is a tumor depends on the agents, which are not run on expert data, so
-existence is not given a posterior but \emph{tested}. Under host $h$, the existence evidence $E^{\mathrm{ex}}_a(h)$ has
-likelihood ratio
-\begin{equation}
-\label{eq:likelihood_ratios}
-\Lambda^{\mathrm{ex}}_a(h)=\frac{p\bigl(E^{\mathrm{ex}}_a(h)\mid T,h\bigr)}{p\bigl(E^{\mathrm{ex}}_a(h)\mid N,h\bigr)},
-\end{equation}
-with both likelihoods estimated as frequencies on expert data: over expert tumors and their partial cores, and over expert
-normal structures of $h$'s organ class that an agent can mistake for a tumor. An outcome \emph{rules out} a tumor if
-$p(o\mid T,h)\le\alpha<p(o\mid N,h)$ and \emph{confirms} one if $p(o\mid N,h)\le\alpha<p(o\mid T,h)$; other outcomes
-are neutral. At most a fraction $\alpha$ of expert tumors is thus ruled out, and at most a fraction $\alpha$ of expert normal
-structures is confirmed. The agents'
-support enters as an ordinal \emph{support level} $\ell_a\in\{0,1,2\}$: $2$ for two agents and $1$ for one, minus one for each
-anatomical warning signal (e.g.\ a host-prompt claim outside its host, a flat claim, a distant lesion without site
-agreement). No probability is attached to $\ell_a$, because agent reliability cannot be estimated on expert data. The two are
-combined by Table~\ref{tab:decision}; a conflict gives \emph{uncertain}, so an anchor is never rejected against two agents, nor
-accepted against the image, without review. Finally, the extent of an accepted anchor maximizes an extent prior
-\begin{equation}
-\label{eq:extent_prior}
-w^0_a(\xi)\;\propto\;\psi\bigl(\log\tfrac{|\xi|}{|a|}\bigr)\prod_{f\in F(\xi)}\eta_f,
-\end{equation}
-where $\psi$ is a parsimony term over the volume ratio, learned on expert tumors with simulated agent outlines, and
-$\eta_f\le1$ would penalise anatomical flags $f$ (leak, organ overlap); the flag factors are currently set to $1$, because
-their fitted values depended on how the outlines were simulated (Appendix~\ref{sec:tumor_details}).
+% Rewritten 30 Nov 2026 (Claude, with the user) for the agent-invariant two-layer design (graph building, then graph
+% reasoning = decision). The earlier probabilistic design (v8.6) is kept, unchanged, in Appendix~\ref{sec:s1_old}.
+% Development and validation on R2Seg: Section~\ref{sec:s1dev}.
+Stage~1 decides, for every region a tumor agent outlines (a \emph{candidate}), whether it is a tumor. It has two steps
+(Table~\ref{tab:s1_layers}). \emph{Graph building} describes the scan: an anatomy layer of organ nodes and a candidate layer
+of candidates with their relations to the organs. It only reports facts: it receives no tumor reasoning and no cancer type.
+\emph{Graph reasoning} then decides each group of candidates: accepted, uncertain or rejected. Every step runs
+separately, with identical code, on each agent setting (BiomedParse only, VoxTell only, and their union). Agreement between
+agents is never used as evidence, because how often agents agree depends on the agents, not on the tumor; a new agent can
+therefore be plugged in without assumptions about its reliability.
 
 \begin{table}[t]
 \centering\small
-\caption{Stage-1 decision from the support level $\ell$ and the existence test at level $\alpha$.}
-\label{tab:decision}
-\begin{tabular}{lccc}
+\caption{The two layers of the stage-1 graph and what the decision uses. Neither layer receives the cancer type or
+patient sex.}
+\label{tab:s1_layers}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{p{0.2\linewidth}p{0.72\linewidth}}
 \hline
-Support level & Confirms & Neutral & Rules out\\
+Anatomy layer & Organ nodes from the organ agents, checked against the knowledge base: core, territory, contested regions
+(with the knowledge-base relation of the two organs), usability. No tumor mask enters.\\
+Candidate layer & Candidate nodes (components of an agent's tumor mask) and their edges to organ nodes: dominant region,
+host organ, normal-structure explanations (vessel, hollow-organ wall, organ rim), contact with a bordering organ, geometry,
+fragment group.\\
 \hline
-$\ell=2$ (two agents, no warning signal) & accept & accept & uncertain\\
-$\ell=1$ & accept & uncertain & reject\\
-$\ell=0$ & uncertain & reject & reject\\
+Decision & A classifier scores each candidate from 15 features of the two layers (Table~\ref{tab:s1_features}); fragment
+groups are accepted, left uncertain or rejected against a threshold the user chooses for the cohort.\\
 \hline
 \end{tabular}
 \end{table}
 
-\paragraph{Image grounding.} Agents outline what looks locally abnormal, so local contrast cannot separate a tumor from the
-normal structures an agent mistakes for one. Existence evidence therefore uses only properties the agents do not model and
-that transfer from expert data to agent candidates: \emph{context} (whether the candidate's deviation from its host's normal
-tissue stays closed or continues into the host), \emph{internal structure} (spatially structured heterogeneity) and
-\emph{geometry} (elongation). Contrast only decides whether the context test applies. The signs are combined into one
-outcome, tumor-like, organ-like or uncertain (Eq.~\eqref{eq:tree}); evidence that cannot be computed is marginalised.
-The signs, thresholds and likelihood tables are given in Appendix~\ref{sec:grounding_details}.
+\paragraph{Anatomy layer.}
+Organ masks from TotalSegmentator and VoxTell are checked against the knowledge base, never taken at face value: each mask
+is checked alone (volume range, number of components, side, vertebral level, position against the spatial priors), and
+then against the other organs. A mask receives a confidence $\mu(A_{k,o})\in\{0,\tfrac12,1\}$: $0$ for an impossible mask
+(wrong side or level), $\tfrac12$ for a mask that violates an expectation that disease or the field of view can explain, $1$
+otherwise. An organ is \emph{usable} if $\mu>0$ and its mask is neither too small nor placed against the spatial priors of the
+knowledge base; truncation, missing contact with a neighbour and extra components depend on the field of view and are not
+reasons to drop an organ. Sub-structures (e.g.\ a liver segment) are merged into their whole organ through the
+\emph{has-part} relations of the knowledge base. Neither organ agent is preferred: where masks of two organs that the knowledge
+base does not relate by containment overlap, the overlap is a \emph{contested region} $C_{o,o'}$, removed from both cores and
+labelled with the relation of the two organs (supply or drainage, vessel--vessel, adjacent, vessel--organ, or none). As in
+the earlier design (Appendix~\ref{sec:s1_old}), each organ $o$ has a core, where the most confident masks agree, and a
+territory, where any feasible mask places it,
+\begin{equation}
+\label{eq:s1_core}
+\hat H_o=\textstyle\bigcap_{k:\,\mu(A_{k,o})=\mu^{\max}_o}A_{k,o}\setminus\bigcup_{o'}C_{o,o'},\qquad
+\Theta_o=\textstyle\bigcup_{k:\,\mu(A_{k,o})>0}A_{k,o}\cup\bigcup_{o'}C_{o,o'}.
+\end{equation}
 
-\paragraph{Inference.} Inference follows Eq.~\eqref{eq:conditional_joint} in one pass, without iteration or feedback:
-(1)~for each lesion, $P(h\mid L)$, the credible set $\mathcal{S}_L$ and the normal tissue of each candidate; a lesion farther
-than $10$\,mm from every credible host has an unknown host and is at most uncertain; (2)~for each anchor and each
-$h\in\mathcal{S}_L$, the existence test and the decision of Table~\ref{tab:decision}, which must agree across the credible
-set, otherwise the anchor is uncertain; (3)~for an accepted anchor, the extent $\hat\xi_a=\arg\max_\xi w^0_a(\xi)$. The
-stage-1 segmentation is the union of the chosen extents, each reported with its host credible set and role (primary, local
-invasion, distant).
+Some organs exclude each other in one patient (the knowledge base marks male and female reproductive organs as exclusive
+presence classes). Organ agents prompted for the pelvis often return organs of both. Patient sex is never used to resolve
+this; the image decides. Every such mask is checked alone; if exactly one class passes, the other is set aside; if both
+fail, both are set aside; if both pass, the passing masks are kept as one neutral node, \emph{pelvic organ, unresolved}. The
+node only locates candidates: it yields to every usable organ (its core is the node minus every usable territory) and never
+explains a candidate.
+
+\paragraph{Candidate layer.}
+A candidate $c$ is a 26-connected component of at least $0.05$\,ml of the raw tumor mask of the agent setting. Its
+\emph{dominant region} is the region holding its largest share: the core of a usable organ, a contested region of a given
+relation, the core of an unusable organ, or outside every territory; its \emph{host} is the whole organ of that region (or
+the unresolved node). Geometry is measured in millimetres on the voxel grid: volume; thickness, twice the largest
+distance from an inside voxel to the boundary; sphericity, $(36\pi V^2)^{1/3}/S$ with surface area $S$; extent across slices;
+and elongation,
+\begin{equation}
+\label{eq:s1_elong}
+e(c)=\sqrt{\lambda_{\max}/\lambda_{\min}}\quad\text{of}\quad\Sigma_c=\operatorname{cov}(x_v:v\in c)+\operatorname{diag}(s^2)/12,
+\end{equation}
+where $x_v$ are the voxel centres and $s$ the voxel spacing; the second term treats each voxel as a box, so a candidate one
+slice thick does not have a degenerate, infinite elongation. Small lesions follow RECIST~1.1 \cite{eisenhauer2009recist}:
+the longest diameter is the largest in-plane Feret diameter on the acquisition plane, and $c$ is \emph{measurable} if it is
+at least $\max(10\,\text{mm},2\times\text{slice spacing})$. For a candidate outside every organ, two features say whether it
+grows from a bordering organ: \emph{enclosure}, its share inside the organ's territory after filling the holes of the
+territory slice by slice, and \emph{contact}, the share of its surface within $\max(2\,\text{mm},\text{voxel diagonal})$ of the
+territory.
+
+\paragraph{Normal-structure explanations.} Three normal structures that agents often outline are tested
+(Table~\ref{tab:s1_explain}). Each requires that at least half of the candidate lies in the structure and that the candidate
+is no thicker than the same structure elsewhere in the \emph{same} scan. These protective clauses are relative to the scan,
+so a tumor that thickens a vessel or a bowel wall is not explained away. A candidate is \emph{explained} if one holds.
+
+\begin{table}[t]
+\centering\small
+\caption{Normal-structure explanations. Each needs at least half of the candidate in the structure and the protective clause
+(measured in the same scan).}
+\label{tab:s1_explain}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{p{0.2\linewidth}p{0.33\linewidth}p{0.39\linewidth}}
+\hline
+Structure & Region & Protective clause\\
+\hline
+V: vessel & vessel cores; supply, drainage and vessel--vessel contested regions & thickness $\le$ 90th percentile of the same
+vessel's thickness outside the candidate's box $\pm10$\,mm\\
+W: hollow-organ wall (CT) & core of one hollow organ & soft-tissue thickness $\le$ 90th percentile of the same organ's wall
+outside the box $\pm10$\,mm\\
+R: organ rim & near an organ boundary; adjacent or vessel--organ contested regions & thickness $\le2\times$ largest spacing
+and protrusion $\le$ largest spacing; not for hollow hosts\\
+\hline
+\end{tabular}
+\end{table}
+
+\paragraph{Fragment groups.} Agents often split one tumor into several pieces. Candidates within
+$\tau=\max(5\,\text{mm},\text{largest spacing})$ of each other that share a host (or lie both outside every organ) form a
+\emph{fragment group} $g$, the unit of the decision. Each member is \emph{eligible} if it is measurable, is not explained, and its
+dominant region is the core of a usable organ (or of the unresolved node) or a contested region between two organs that the
+knowledge base relates.
+
+\paragraph{Graph reasoning: the decision.}
+A gradient-boosted classifier gives each candidate a probability $p_c$ of being a tumor from 15 features of the graph
+(Table~\ref{tab:s1_features}). It is trained on agent candidates of public expert-annotated scans, whose truth comes from
+the expert labels; the cancer sites count equally. The feature set is chosen to generalise across cancer types and
+agents (Section~\ref{sec:s1dev}): it contains no acquisition parameter (these identify the dataset, a shortcut), no cancer
+type, no agent identity and no categorical organ label (a category carries the share of tumors it had in the training sites,
+a borrowed prior). The thresholds below are set on out-of-site scores of the training sites, so the probabilities need no
+separate calibration. A group is scored by its members,
+\begin{equation}
+\label{eq:s1_group}
+S_g=\max_{c\in g,\ c\ \text{not explained}}p_c,\qquad S^{\mathrm{elig}}_g=\max_{c\in g,\ c\ \text{eligible}}p_c,
+\end{equation}
+and decided by
+\begin{equation}
+\label{eq:s1_decision}
+\text{decision}(g)=\begin{cases}
+\text{rejected} & \text{if every member is explained, or } S_g<t_{\mathrm{det}},\\
+\text{accepted} & \text{if } S^{\mathrm{elig}}_g\ge t,\\
+\text{uncertain} & \text{otherwise,}
+\end{cases}
+\end{equation}
+with $t=t_{\mathrm{det}}$ in \emph{detection} mode and $t=\max(t_{\mathrm{det}},t_{\mathrm{scr}})$ in \emph{screening} mode. Both
+thresholds are error tolerances at level $\alpha=0.05$, estimated with the sites weighted equally. $t_{\mathrm{det}}$ is the
+$\alpha$-quantile of the scores of expert lesions that a group can decide (measurable and reached by a group with an eligible
+member; a lesion's score is the largest $S^{\mathrm{elig}}_g$ over the groups that reach it), so at most $5\%$ of such lesions
+are missed. $t_{\mathrm{scr}}$ is the $(1-\alpha)$-quantile of the scores of false groups, so at most $5\%$ of them are accepted.
+The user chooses the mode for the cohort: detection for cancer cohorts, where a tumor is expected, and screening for
+screening cohorts, where most scans are tumor-free. The choice acts as the prior. Non-measurable candidates and candidates
+outside every organ are never accepted. They are left uncertain unless their group is rejected, and are reported. The
+cancer type is not used by stage~1: it only prompts the tumor agents and the organ plan
+(Section~\ref{sec:agents}). [TBD: interface to stage~2 for the new stage~1, i.e.\ candidate extents from the members of
+each accepted or uncertain group.]
+
+\begin{table}[t]
+\centering\small
+\caption{The 15 features of the stage-1 classifier. All are measured in millimetres or as shares, never in voxels.}
+\label{tab:s1_features}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lp{0.68\linewidth}}
+\hline
+Geometry (7) & volume (log), elongation (log; Eq.~\eqref{eq:s1_elong}), sphericity, thickness, extent across slices, longest
+diameter (log), RECIST measurable\\
+Graph (5) & share of the dominant region; vessel explanation V; rim explanation R; enclosure and contact with a bordering
+organ\\
+Fragment group (3) & number of members, total volume (log), largest longest diameter\\
+\hline
+\end{tabular}
+\end{table}
+
+Figures~\ref{fig:s1_example_build} and~\ref{fig:s1_example_decide} follow both steps on one public scan, a pancreatic
+cancer CT with ten BiomedParse candidates; a pelvic MR example with the unresolved pelvic node is given in
+Appendix~\ref{sec:s1_example_pelvis}.
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_example_ct_A.pdf}{\includegraphics[width=\linewidth]{figs/s1_example_ct_A.pdf}}{\fbox{figs/s1\_example\_ct\_A.pdf not found}}
+\caption{Stage~1, step~1: building the graph of one scan (public R2Seg pancreatic cancer CT, BiomedParse, coronal view;
+patient right on the left). (a)~The agent's ten candidates, unchanged; dotted outlines lie outside the shown slice.
+(b)~Anatomy layer, built without any tumour mask: organ cores (filled), territories (outlines) and contested regions where
+the masks of two organs overlap (hatched). (c)~Candidate layer: every candidate, projected on the view plane and coloured
+by its class, with the organ that hosts it. (d)~The resulting graph: organ nodes ordered from patient right to left, each
+candidate attached to its host by its dominant region (solid: in the organ core; dashed: outside every organ, with the share
+of its surface in contact with the bordering organ); arcs between organs give the knowledge-base relation of their contested
+region.}
+\label{fig:s1_example_build}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_example_ct_B.pdf}{\includegraphics[width=\linewidth]{figs/s1_example_ct_B.pdf}}{\fbox{figs/s1\_example\_ct\_B.pdf not found}}
+\caption{Stage~1, step~2: explanation and decision for the scan of Fig.~\ref{fig:s1_example_build}. (a)~Evidence per
+candidate: the organ rim explains c3 and c4, the inferior vena cava c8 and the duodenal wall c9; c1, c2, c6 and c10 lie
+outside every organ and cannot be explained or accepted; p is the classifier's probability with the pancreas held out of
+training. (b)~Each candidate forms its own fragment group here; group scores against the detection and screening
+thresholds of the held-out fold. c5 and c6 fall just below $t_{\mathrm{det}}$ and are rejected; c10 scores above it but has no
+eligible member and stays uncertain; the tumour c7 exceeds both thresholds. (c)~Decision in detection mode and the expert
+tumour (blue).}
+\label{fig:s1_example_decide}
+\end{figure*}
+
 
 \subsection{Stage 2: voxel-wise Bayesian tumor segmentation}
 \label{sec:stage2}
@@ -348,6 +419,35 @@ the lesion is flagged and its stage-1 extent is kept. The stage-1 decision is no
 % blind ratings and reporting only; expert data is the only quantitative validation.
 
 \subsection{Data}
+
+\begin{table}[htbp]
+    \centering
+    \caption{Development and validation datasets by imaging modality.
+    AbdomenAtlas 2.0, CancerVerse, and MerlinPlus counts include only scans
+    with tumor annotations. Cancer-type counts are shown where provided.}
+    \label{tab:development_validation_datasets}
+    \begin{tabular}{lrrrr}
+        \toprule
+        Dataset & Cancer types & CT scans & MR scans & Tumor-free/Total scans \\
+        \midrule
+        \multicolumn{5}{l}{\textit{Development}} \\
+        R2Seg (tumor)$^{a}$        & 11 &  1,796 & 2,410 &  139/4,206 \\
+        TotalSegmentator (anatomy) & -- &  1,939 & 1,296 &  NR/3,235 \\
+        \textbf{Development total} &    & \textbf{3,735} & \textbf{3,706} & \textbf{NR/7,441} \\
+        \midrule
+        \multicolumn{5}{l}{\textit{Validation}} \\
+        CPTAC                      &  3 &    358 &   210 &    34/568 \\
+        CancerVerse                & 13 &  24,422 &     0 &  14,781/24,422 \\
+        MerlinPlus                 &  9 &    881 &     0 &    0/881 \\
+        ODELIA                  &  1 &    0 &     4,514&    1,548/4,514\\
+        \textbf{Validation total}  &    & \textbf{25,661} & \textbf{4,724} & \textbf{16,363/30,385} \\
+        \bottomrule
+    \end{tabular}
+
+    \smallskip
+    {\footnotesize $^{a}$R2Seg is a collection of public tumor segmentation datasets, including six cancer types in CT and five in MR.}
+\end{table}
+
 We use the public TCGA radiology collections of The Cancer Imaging Archive (TCIA). The cohort contains 3{,}291
 baseline-study series (1{,}407 CT, 1{,}884 MR) from 15 cancer types: BLCA, BRCA, CESC, COAD, ESCA, KICH, KIRC, KIRP,
 LIHC, LUAD, LUSC, OV, PRAD, STAD and UCEC. TCIA states that only the baseline study precedes surgery, and post-surgical
@@ -482,6 +582,247 @@ weights; (iii)~each evidence component removed in turn (context, internal struct
 $\psi$ or flag factors $\eta_f$, and the extent evidence added; (v)~flagged outlines removed from $\mathcal{X}_a$ instead of
 penalised; (vi)~binary touch instead of the compatibility features; (vii)~a ruled-out two-agent anchor rejected instead of
 uncertain; (viii)~$\alpha\in\{0.01,0.05,0.10\}$.]
+
+% ===================== Stage-1 development on R2Seg (added 30 Nov 2026) =====================
+% Source: design set only (v1 + v2); the held-back sample v3 has not been read. Numbers from
+% ledger/decision_s1/{clf_site_probe, clf_validate, clf_decide_lesion_noproto_nohost_noloc, clf_category_coverage}.
+% NOTE: the Methodology section on stage 1 still describes the earlier probabilistic design and must be revised to the
+% graph + classifier design described here.
+\subsection{Stage-1 development on R2Seg}
+\label{sec:s1dev}
+Stage~1 decides, for every candidate an agent outlines, whether it is a tumour. We developed it on public expert data
+(R2Seg), where every candidate can be checked against an expert label. This section reports how the data were sampled,
+how the validation was nested, and what we learnt. All numbers come from the design set; a fresh sample (v3) is held back
+for one frozen evaluation.
+
+\paragraph{Data and sampling.}
+R2Seg covers nine cancer sites: breast, cervix, colon, kidney, liver, lung (two collections, pooled), pancreas, prostate and
+urinary bladder. We drew one image per patient and 20 tumour scans per site, with patients disjoint across samples
+(Table~\ref{tab:s1_data}). The 139 scans labelled tumour-free (pancreas 80, prostate 56, lung 3) are an evaluation
+reference only: they are never used to fit a model or to choose a threshold. Each agent setting is analysed separately with
+the same code: BiomedParse only (BP), VoxTell only (VT), and their union (BP+VT). A candidate is a 26-connected component of
+at least 0.05\,ml of the raw agent mask. It is \emph{true} if at least half of it lies inside an expert tumour or its Dice
+with the touched tumour is at least 0.1, \emph{false} if it touches no expert tumour, and excluded otherwise. R2Seg
+annotates the primary tumour only, so candidates are scored within the primary organ plus 10\,mm. The design set yields
+12{,}018 candidate rows over the three settings; the classifier is trained on the 5{,}195 in-scope true or false rows of
+the tumour scans (1{,}747 true).
+
+\begin{table}[t]
+\centering\small
+\caption{Samples drawn from R2Seg (one image per patient, 20 tumour scans per site, patients disjoint).}
+\label{tab:s1_data}
+\setlength{\tabcolsep}{4pt}\footnotesize
+\begin{tabular}{llrrl}
+\hline
+Sample & Seed & Tumour & Tumour-free & Use\\
+\hline
+v1 & 0 & 180 & 139 & design\\
+v2 & 2 & 160$^{a}$ & 139 & design\\
+\textbf{Design set} & & \textbf{340}$^{b}$ & \textbf{139} & development\\
+v3 & 3 & 160 & 139 & held back\\
+\hline
+\multicolumn{5}{l}{$^{a}$ No cervix: too few patients left after v1.}\\
+\multicolumn{5}{l}{$^{b}$ 869 expert lesions.}
+\end{tabular}
+\end{table}
+
+\paragraph{Features.}
+The anatomy layer builds the organ graph of each scan from TotalSegmentator and VoxTell organ masks checked against the
+knowledge base, without tumour input and without the cancer type. When the two sex-specific pelvic classes co-occur and
+cannot be resolved, they are kept as one neutral, location-only node that yields to every organ that passed the checks.
+The candidate layer then describes each candidate by its geometry (volume, elongation, sphericity, thickness, extent across
+slices, longest in-plane diameter and RECIST~1.1 measurability, i.e.\ a longest diameter of at least
+$\max(10\,\text{mm}, 2\times\text{slice spacing})$), its place in the graph (the share of its dominant region; whether a
+vessel~V or the rim of a solid organ~R explains it; whether it is enclosed by or in contact with a neighbouring organ), and
+its fragment group (candidates within $\max(5\,\text{mm}, \text{largest spacing})$ that share a host: number, total
+volume and largest diameter). These 15 features form the adopted classifier.
+
+\paragraph{Two tasks, two validation schemes.}
+We use the features for two different tasks. \emph{Site probe}: predicting the cancer site from a candidate's features
+measures what the features know about anatomy and acquisition; all sites must be seen in training, so it is evaluated by
+5-fold cross-validation by scan. \emph{True/false discrimination} is the real task and must generalise to cancer types not
+seen in training, so it is evaluated by leaving one site out (LOSO). The validation is nested: the outer loop holds out
+one site; an inner LOSO over the remaining eight sites gives honest scores for choosing the thresholds (and, in the AUC analyses,
+for isotonic calibration), so the held-out site never influences the model, its calibration or its thresholds. To test generalisation
+across agents, we also leave the tested agent setting out of training (LOSO+LOMO). The model is gradient-boosted trees
+(300 iterations, learning rate 0.05, L2 penalty 1.0); sites count equally and the classes are balanced. Uncertainty is
+reported by a scan bootstrap (300 resamples) of the gain over an elongation baseline, a one-slope logistic log-likelihood
+ratio fitted in the same way.
+
+\paragraph{What the features know about the site: anatomy, and a shortcut.}
+Figure~\ref{fig:s1_probe} shows the site probe by feature group. The acquisition protocol alone (largest voxel spacing,
+CT or MR, slices spanned, extent across slices and thickness in voxels) identifies the site almost perfectly
+(macro AUC 0.95; 0.97 on true tumours only). This is a shortcut: breast, prostate, cervix and bladder are imaged with MR
+and each collection has its own protocol, so these features identify the collection, not the candidate. We therefore exclude
+the protocol-only features (largest spacing, CT or MR, slices spanned, thickness in voxels, and the wall explanation W,
+which is defined on CT only) from the classifier; physical measurements in millimetres are kept and recommend that pan-cancer studies do not use acquisition parameters as features. The anatomy
+layer and the graph, in contrast, carry genuine location information: location and graph features alone reach 0.87, and
+geometry 0.79. Most of the location signal comes from the organ category of the host; without it (and without W) the
+location features fall to 0.71. In earlier work with radiomics features (PyRadiomics) only, site prediction was poor;
+the graph built by the anatomy layer is what makes the location of a candidate legible.
+
+\begin{figure}[t]
+\centering
+\IfFileExists{figs/s1_site_probe.pdf}{\includegraphics[width=\linewidth]{figs/s1_site_probe.pdf}}{\fbox{figs/s1\_site\_probe.pdf not found}}
+\caption{Site probe: how well each feature group predicts the cancer site of a candidate (nine sites; 5-fold
+cross-validation by scan; dark: all 5{,}195 candidates, light: the 1{,}747 true tumours). Acquisition features are a
+shortcut and are excluded from the classifier; location and graph features from the anatomy layer carry the anatomical
+signal.}
+\label{fig:s1_probe}
+\end{figure}
+
+\paragraph{Choosing the features of the true/false classifier.}
+Table~\ref{tab:s1_sets} compares feature sets under nested LOSO. Removing the protocol features costs almost nothing in
+discrimination (within-site AUC 0.87/0.91/0.85 $\to$ 0.86/0.90/0.84 for BP/BP+VT/VT) and lowers the site probe from
+0.99 to 0.94. Removing size together with acquisition, in contrast, costs about 0.05 in every setting (with acquisition kept, size can
+be recovered from voxel counts and spacing): size is real evidence. Two further removals were driven by
+failure analysis (next paragraph): the organ category of the host, and the remaining discrete location categories
+(dominant region and member class). Neither changes the within-site AUC, they lower the site probe to 0.89 and 0.87, and both
+leave the ranking unchanged when the tested agent setting is also left out of training. The adopted model therefore has 15
+continuous or binary features and no categorical location.
+
+\begin{table*}[t]
+\centering\small
+\caption{Feature sets of the true/false classifier (design set, nested leave-one-site-out). Within-site AUC is the mean over
+the nine held-out sites of the AUC computed within each site; LOSO+LOMO also leaves the tested agent setting out of
+training. Gain: bootstrap median over the elongation baseline. Site probe: macro AUC for predicting the site from the same
+features. Lesion miss: decidable expert lesions missed at the detection threshold (Table~\ref{tab:s1_decision}).
+Values are BP\,/\,BP+VT\,/\,VT; -- not run.}
+\label{tab:s1_sets}
+\setlength{\tabcolsep}{3pt}\footnotesize
+\begin{tabular}{lrcccccc}
+\hline
+Feature set & $n$ & \shortstack{Site\\probe} & \shortstack{Within-site AUC\\(LOSO)} & \shortstack{Within-site AUC\\(LOSO+LOMO)} & \shortstack{Gain over\\elongation} & \shortstack{Lesion\\miss (\%)}\\
+\hline
+All & 45 & 0.99 & 0.87\,/\,0.91\,/\,0.85 & -- & 0.13\,/\,0.15\,/\,0.12 & --\\
+No acquisition, no size & 34 & 0.90 & 0.82\,/\,0.84\,/\,0.78 & -- & 0.07\,/\,0.08\,/\,0.04 & --\\
+No protocol & 40 & 0.94 & 0.86\,/\,0.90\,/\,0.84 & -- & 0.12\,/\,0.14\,/\,0.11 & 6.8\,/\,3.6\,/\,1.5\\
+\quad and no host category & 26 & 0.89 & 0.87\,/\,0.90\,/\,0.84 & 0.87\,/\,0.90\,/\,0.83 & 0.12\,/\,0.14\,/\,0.11 & 7.0\,/\,4.4\,/\,3.0\\
+\quad and no discrete location$^{\ast}$ & \textbf{15} & \textbf{0.87} & \textbf{0.87\,/\,0.90\,/\,0.84} & \textbf{0.87\,/\,0.90\,/\,0.83} & \textbf{0.12\,/\,0.14\,/\,0.11} & \textbf{6.0\,/\,4.0\,/\,2.5}\\
+\hline
+\multicolumn{7}{l}{$^{\ast}$ Adopted.}
+\end{tabular}
+\end{table*}
+
+Figure~\ref{fig:s1_auc} shows the adopted classifier site by site. It improves on elongation alone in every held-out site
+except the prostate under BP (0.81 vs 0.83) and the cervix under VT (0.98 vs 0.99, 32 candidates), raising the mean within-site AUC from 0.75 to 0.87 (BP), 0.76 to 0.90
+(BP+VT) and 0.73 to 0.84 (VT); the bootstrap 95\% intervals of the gain are 0.09--0.15, 0.11--0.17 and 0.07--0.16. Leaving
+the agent setting out of training changes the per-site AUC by at most 0.06, in either direction.
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_site_auc.pdf}{\includegraphics[width=\linewidth]{figs/s1_site_auc.pdf}}{\fbox{figs/s1\_site\_auc.pdf not found}}
+\caption{True/false discrimination in each held-out site (adopted 15-feature classifier). Grey: elongation baseline;
+filled: classifier trained without the site; open: also trained without the agent setting. VT outlines almost no false
+candidates in pancreas and bladder, so their AUC is not defined.}
+\label{fig:s1_auc}
+\end{figure*}
+
+\paragraph{Why categorical location was removed: borrowed priors.}
+Under LOSO, a categorical value tells the model the share of true candidates it had in the \emph{other} sites. When that
+share differs from the held-out site, the model inherits a wrong prior (Fig.~\ref{fig:s1_borrowed}). With the organ
+category of the host, the urinary bladder shares the category \emph{hollow organ} with the colon: trained without bladder,
+the category carries the colon's share of true candidates (0.10) instead of the bladder's (0.54), and bladder tumours were
+missed. The prostate went the other way: its true candidates lie in the neutral pelvic node, whose category was learnt
+from the cervix, a tumour-rich node; removing the category lowered the median score of prostate tumours from 0.40 to 0.23
+while the within-prostate AUC stayed at 0.81. Its earlier good detection was therefore a borrowed prior, not evidence. The
+same effect, smaller, holds for common categories: the share of true candidates in an organ's core is 0.85 in the liver and
+0.10 in the colon. These shares reflect tumour burden and each agent's false-positive habits per cancer type, which are
+properties of the site, not of the candidate. Removing all discrete location categories left discrimination unchanged
+(Table~\ref{tab:s1_sets}). Continuous features are not immune to this effect, so any new feature must show the same
+direction of effect within most sites before it is admitted.
+
+\begin{figure}[t]
+\centering
+\IfFileExists{figs/s1_borrowed_prior.pdf}{\includegraphics[width=\linewidth]{figs/s1_borrowed_prior.pdf}}{\fbox{figs/s1\_borrowed\_prior.pdf not found}}
+\caption{Borrowed priors of categorical features. Each point is one value of a category in one site (size: number of
+candidates). $x$: share of true candidates in that site; $y$: the share the model learns from the other sites when this site
+is held out. Points far from the diagonal receive a wrong prior.}
+\label{fig:s1_borrowed}
+\end{figure}
+
+\paragraph{Decision: two thresholds chosen by the user.}
+The decision unit is the fragment group, scored by the highest probability among its members that no normal structure
+explains. A group whose members are all explained, or whose score is below the detection threshold, is rejected. Accepting a
+group also requires a member that is measurable, unexplained, and located in an organ core, the pelvic node core, or a contested region between related organs. Misses are
+counted per expert lesion per scan, not per fragment. A lesion is \emph{decidable} if it is measurable and reached by such
+a group. Both thresholds use an error tolerance of $\alpha=0.05$ and are chosen in the inner loop, with sites weighted
+equally. The \emph{detection} threshold misses at most 5\% of decidable lesions and suits cancer cohorts, where a tumour is
+expected. The \emph{screening} threshold accepts at most 5\% of false groups and suits screening cohorts, where most scans
+are tumour-free. The user chooses the threshold by cohort, which acts as a prior. Groups that pass the detection threshold but have no eligible
+member are left uncertain, and so are, in screening mode, groups scoring between the two thresholds.
+
+Table~\ref{tab:s1_decision} and Fig.~\ref{fig:s1_lesions} report the held-out results. In detection mode, 6.0\%, 4.0\% and
+2.5\% of decidable lesions are missed (BP, BP+VT, VT), close to the 5\% target; every site except the prostate stays at or
+below 12\%. In screening mode, 2.8--3.9\% of false groups are accepted with BP and BP+VT and 12.7\% with VT, and 12--25 of
+the 139 tumour-free scans contain an accepted group, at the cost of missing 29--43\% of decidable lesions. The
+thresholds chosen without the held-out site are stable (detection 0.04--0.11, screening 0.83--0.91). The limits of stage~1
+lie mostly outside the decision: of the 869 expert lesions, 179--284 are never outlined by the agent and 74--115 more are
+too small to measure under RECIST.
+
+\begin{table}[t]
+\centering\small
+\caption{Decision with the two thresholds (adopted classifier; nested leave-one-site-out; 869 expert lesions in 340
+tumour scans and 139 tumour-free scans). Miss: decidable expert lesions not accepted. False acc.: false groups accepted in
+tumour scans. TF scans: tumour-free scans with at least one accepted group.}
+\label{tab:s1_decision}
+\setlength{\tabcolsep}{3pt}\footnotesize
+\begin{tabular}{llrrrr}
+\hline
+Setting & Agent & \shortstack{Miss\\(\%)} & \shortstack{Worst\\site (\%)} & \shortstack{False\\acc. (\%)} & \shortstack{TF scans\\(/139)}\\
+\hline
+Detection & BP & 6.0 & 25.9 & 22.2 & 98\\
+ & BP+VT & 4.0 & 20.6 & 23.5 & 108\\
+ & VT & 2.5 & 36.7 & 36.7 & 48\\
+\hline
+Screening & BP & 43.4 & 70.4 & 2.8 & 12\\
+ & BP+VT & 33.3 & 79.4 & 3.9 & 25\\
+ & VT & 29.2 & 83.3 & 12.7 & 18\\
+\hline
+\multicolumn{6}{l}{\footnotesize The worst site is the prostate in every row.}
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_lesions.pdf}{\includegraphics[width=\linewidth]{figs/s1_lesions.pdf}}{\fbox{figs/s1\_lesions.pdf not found}}
+\caption{Expert lesions under the detection threshold (adopted classifier, nested leave-one-site-out). (a)~Each of the 869
+lesions is detected, missed although decidable, not reached by an eligible group, non-measurable under RECIST~1.1, or never
+outlined by the agent. (b)~Share of decidable lesions missed in each held-out site.}
+\label{fig:s1_lesions}
+\end{figure*}
+
+\paragraph{Failure analysis: small intraprostatic tumours.}
+The prostate is the one site where detection fails (21--37\% of decidable lesions missed). Prostate lesions are small
+(median 0.72\,ml, longest diameter 14\,mm), and the missed ones are smaller still (about 1\,ml vs 2.3\,ml for detected
+ones). Table~\ref{tab:s1_prostate} compares their true candidates with the false candidates in the same glands. The missed
+tumours resemble the false candidates in size, thickness and location (all inside the gland), and they score as low (median
+0.06 vs 0.05); the agents also outline them only partly (Dice 0.48). Shape, size and organ-level location cannot separate
+a small intraglandular tumour from the agents' false blobs in a normal gland. Clinically this separation relies on image
+appearance (T2 signal, diffusion), which is the very information the agents already use to segment; stage~1 deliberately
+does not re-use it. We report the prostate as a known limitation of geometric and graph evidence.
+
+\begin{table}[t]
+\centering\small
+\caption{Prostate, held out: true candidates of missed and detected lesions vs false candidates (medians; computed with the
+26-feature model, before discrete location was removed).}
+\label{tab:s1_prostate}
+\setlength{\tabcolsep}{3pt}\footnotesize
+\begin{tabular}{lrrr}
+\hline
+ & \shortstack{Missed\\(true, $n$=30)} & \shortstack{Detected\\(true, $n$=62)} & \shortstack{False\\($n$=636)}\\
+\hline
+Score & 0.06 & 0.49 & 0.05\\
+Volume (ml) & 0.82 & 2.93 & 0.57\\
+Longest diameter (mm) & 16.0 & 29.6 & 14.5\\
+Elongation & 2.53 & 2.27 & 2.92\\
+Thickness (mm) & 6.3 & 10.2 & 6.0\\
+In gland / node core & 100\% & 95\% & 75\%\\
+\hline
+\end{tabular}
+\end{table}
+% ===================== end of stage-1 development =====================
+
 
 \subsection{Limitations}
 \begin{itemize}
@@ -638,6 +979,157 @@ contains a tumor, VT is regularly asked to segment a tumor that is absent. Its o
 positive inside the prompted host or elsewhere in the scan. These proposals are therefore treated as priors only, and
 whether they are accepted is decided by image grounding
 (Appendix~\ref{sec:grounding_details}).
+
+\section{Stage-1 example: pelvic MR with the unresolved pelvic node}
+\label{sec:s1_example_pelvis}
+Figures~\ref{fig:s1_pelvis_build} and~\ref{fig:s1_pelvis_decide} repeat the two steps of stage~1 on a public bladder
+cancer MR (R2Seg, T2-weighted, union of both agents, axial view). The organ agents returned both male and female pelvic
+organs; both classes passed the single-mask checks, so they are kept as one neutral node that only locates candidates and
+yields to the urinary bladder. Two expert tumours are detected (c3, c12); one false candidate in the bladder (c2) is also
+accepted in detection mode. In screening mode all three groups score below $t_{\mathrm{scr}}$ and become uncertain, which shows
+how the user's choice of mode trades detection for specificity.
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_example_pelvis_A.pdf}{\includegraphics[width=\linewidth]{figs/s1_example_pelvis_A.pdf}}{\fbox{figs/s1\_example\_pelvis\_A.pdf not found}}
+\caption{Stage~1, step~1 on a pelvic MR (panels as in Fig.~\ref{fig:s1_example_build}). The unresolved pelvic node (purple)
+hosts two candidates outside every usable organ (c7, c11).}
+\label{fig:s1_pelvis_build}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_example_pelvis_B.pdf}{\includegraphics[width=\linewidth]{figs/s1_example_pelvis_B.pdf}}{\fbox{figs/s1\_example\_pelvis\_B.pdf not found}}
+\caption{Stage~1, step~2 on the pelvic MR of Fig.~\ref{fig:s1_pelvis_build} (panels as in Fig.~\ref{fig:s1_example_decide};
+urinary bladder held out of training). In detection mode c2, c3 and c12 are accepted (c2 is a false candidate); in screening
+mode all three are uncertain.}
+\label{fig:s1_pelvis_decide}
+\end{figure*}
+
+\section{Earlier stage-1 design: conditional probabilistic anatomical reasoning (superseded)}
+\label{sec:s1_old}
+% Moved here unchanged on 30 Nov 2026 from the Methodology, which now describes the graph + classifier design
+% (Section~\ref{sec:conditional_reasoning}). Kept for the record and because Appendices B--D still detail this design.
+This appendix records the earlier stage-1 design (ledger v8.6), which the graph and classifier of
+Section~\ref{sec:conditional_reasoning} replace. Appendix~\ref{sec:reasoning_details} gives its details.
+
+\begin{figure}
+    \centering
+    \IfFileExists{figs/PGM.png}{\includegraphics[width=1\linewidth]{figs/PGM.png}}{\fbox{\parbox{0.9\linewidth}{\centering figs/PGM.png not found}}}
+    \caption{Conditional probabilistic anatomical reasoning. Each tumor candidate needs two kinds of reasoning, both grounded
+    in the image: \emph{host} (which organ it belongs to, and that organ's normal tissue) and \emph{tumor} (whether it is a
+    tumor and what its extent is). The host and its normal tissue are inferred first; the tumor is tested against expert
+    likelihoods given them.}
+    \label{fig:pgm}
+\end{figure}
+
+\paragraph{Anatomy.} Organ masks are not taken at face value. Each mask receives a confidence
+$\mu(A_{k,o})\in\{0,\tfrac12,1\}$ from the organ--organ relations of $K$: $0$ for a corrupt or impossible mask, $\tfrac12$
+for a mask that violates a normal-anatomy expectation that disease can cause, $1$ otherwise. Disagreement between agents is
+kept: each organ has a \emph{core}, an \emph{uncertain boundary} and \emph{contested} regions,
+\begin{equation}
+\label{eq:organ_reference}
+\hat H_o=\textstyle\bigcap_{k:\,\mu(A_{k,o})=\mu^{\max}_o}A_{k,o}\setminus\bigcup_{o'}C_{o,o'},\qquad
+B_o=\Bigl(\textstyle\bigcup_{k:\,\mu(A_{k,o})>0}A_{k,o}\Bigr)\setminus\bigl(\hat H_o\cup\textstyle\bigcup_{o'}C_{o,o'}\bigr),
+\end{equation}
+where $C_{o,o'}$ is the overlap of masks of two organs that $K$ does not relate by containment; the territory is
+$\Theta_o=\hat H_o\cup B_o\cup\bigcup_{o'}C_{o,o'}$. An expected organ without a usable mask is \emph{unsegmented} and
+represented by its knowledge-base region (where it could lie); an organ mostly outside the scan is out of view and is not a
+host. The anatomy is a deterministic function of the organ masks and $K$, and is \emph{cut} from the tumor model
+\cite{liu2009modularization,plummer2015cuts,jacob2017better}: tumor inference never reshapes an organ.
+
+\paragraph{Set-based units.} Reasoning acts on sets produced by the agents, never on redrawn voxels.
+A \emph{claim} is a connected component of one agent's tumor mask from one prompt. An \emph{anchor} $a$ is a component of
+the voxels claimed by at least two agents (\emph{two-agent anchor}), or a component of one agent's claims that overlaps no
+two-agent anchor (\emph{single-agent anchor}). The \emph{outlines} $\Omega_a$ of $a$ are the claims that overlap it; a part
+joined to $a$ only through a narrow neck becomes an anchor of its own (a \emph{lobe}), so support is not transferred along
+a bridge. A \emph{lesion} $L$ groups anchors within $10$\,mm of each other. Its \emph{host candidates} $\mathcal{H}_L$ are the
+expected hosts in view and any segmented organ to which the anatomy points (closer to the lesion than every expected host,
+or holding the largest share of it). Details are in Appendix~\ref{sec:tumor_details}.
+
+\paragraph{Formulation.} For each anchor we infer its host $h_a\in\mathcal{H}_{L_a}$, whether it is a tumor ($z_a$), and its
+extent $\xi_a$, chosen from candidate extents built from its outlines,
+\begin{equation}
+\label{eq:extents}
+\mathcal{X}_a=\Bigl\{\,a,\;\;\omega\ (\omega\in\Omega_a),\;\;U_a=\textstyle\bigcup_{\omega\in\Omega_a}\omega,\;\;
+U_a\setminus\bigcup_{o\notin\mathcal{H}_{L_a}}\hat H_{o}\Bigr\},
+\end{equation}
+from the agreed core, through each agent's reading, to their union with and without its leaks into organs that are not
+hosts. With $N$ the normal model (the host and its normal tissue) and $T$ the tumor model (existence and extent), the
+target is
+\begin{equation}
+\label{eq:conditional_joint}
+p(T,N\mid c_a,X)=p(T\mid N,c_a,X)\;p(N\mid c_a,X),
+\end{equation}
+with $c_a=(a,\Omega_a,\mathcal{H}_{L_a})$. The two factors are treated according to what expert annotations can estimate.
+
+\emph{Normal model.} The host is inferred from anatomy alone by a choice model over the candidates,
+\begin{equation}
+\label{eq:normal_model}
+P(h\mid L)=\frac{\exp\bigl(\beta^\top\phi_h(L)\bigr)}{\sum_{h'\in\mathcal{H}_{L}}\exp\bigl(\beta^\top\phi_{h'}(L)\bigr)},
+\end{equation}
+with compatibility features $\phi_h$ (overlap with core and territory, boundary contact, position, mask confidence, distance;
+Eq.~\eqref{eq:compat}) and weights $\beta$ fitted on expert tumors of known origin. Because the site of a tumor often cannot
+be settled from the image, the host is reported as a \emph{credible set} $\mathcal{S}_L$, the smallest set of candidates
+with probability at least $1-\alpha$. The normal tissue $\mathcal{N}_h$ of a host is its core without any agent's claim. The image does not re-rank the hosts:
+evidence is computed against each host's own normal tissue, so evidence under different hosts concerns different data.
+
+\emph{Tumor model.} How often an agent's candidate is a tumor depends on the agents, which are not run on expert data, so
+existence is not given a posterior but \emph{tested}. Under host $h$, the existence evidence $E^{\mathrm{ex}}_a(h)$ has
+likelihood ratio
+\begin{equation}
+\label{eq:likelihood_ratios}
+\Lambda^{\mathrm{ex}}_a(h)=\frac{p\bigl(E^{\mathrm{ex}}_a(h)\mid T,h\bigr)}{p\bigl(E^{\mathrm{ex}}_a(h)\mid N,h\bigr)},
+\end{equation}
+with both likelihoods estimated as frequencies on expert data: over expert tumors and their partial cores, and over expert
+normal structures of $h$'s organ class that an agent can mistake for a tumor. An outcome \emph{rules out} a tumor if
+$p(o\mid T,h)\le\alpha<p(o\mid N,h)$ and \emph{confirms} one if $p(o\mid N,h)\le\alpha<p(o\mid T,h)$; other outcomes
+are neutral. At most a fraction $\alpha$ of expert tumors is thus ruled out, and at most a fraction $\alpha$ of expert normal
+structures is confirmed. The agents'
+support enters as an ordinal \emph{support level} $\ell_a\in\{0,1,2\}$: $2$ for two agents and $1$ for one, minus one for each
+anatomical warning signal (e.g.\ a host-prompt claim outside its host, a flat claim, a distant lesion without site
+agreement). No probability is attached to $\ell_a$, because agent reliability cannot be estimated on expert data. The two are
+combined by Table~\ref{tab:decision}; a conflict gives \emph{uncertain}, so an anchor is never rejected against two agents, nor
+accepted against the image, without review. Finally, the extent of an accepted anchor maximizes an extent prior
+\begin{equation}
+\label{eq:extent_prior}
+w^0_a(\xi)\;\propto\;\psi\bigl(\log\tfrac{|\xi|}{|a|}\bigr)\prod_{f\in F(\xi)}\eta_f,
+\end{equation}
+where $\psi$ is a parsimony term over the volume ratio, learned on expert tumors with simulated agent outlines, and
+$\eta_f\le1$ would penalise anatomical flags $f$ (leak, organ overlap); the flag factors are currently set to $1$, because
+their fitted values depended on how the outlines were simulated (Appendix~\ref{sec:tumor_details}).
+
+\begin{table}[t]
+\centering\small
+\caption{Stage-1 decision from the support level $\ell$ and the existence test at level $\alpha$.}
+\label{tab:decision}
+\begin{tabular}{lccc}
+\hline
+Support level & Confirms & Neutral & Rules out\\
+\hline
+$\ell=2$ (two agents, no warning signal) & accept & accept & uncertain\\
+$\ell=1$ & accept & uncertain & reject\\
+$\ell=0$ & uncertain & reject & reject\\
+\hline
+\end{tabular}
+\end{table}
+
+\paragraph{Image grounding.} Agents outline what looks locally abnormal, so local contrast cannot separate a tumor from the
+normal structures an agent mistakes for one. Existence evidence therefore uses only properties the agents do not model and
+that transfer from expert data to agent candidates: \emph{context} (whether the candidate's deviation from its host's normal
+tissue stays closed or continues into the host), \emph{internal structure} (spatially structured heterogeneity) and
+\emph{geometry} (elongation). Contrast only decides whether the context test applies. The signs are combined into one
+outcome, tumor-like, organ-like or uncertain (Eq.~\eqref{eq:tree}); evidence that cannot be computed is marginalised.
+The signs, thresholds and likelihood tables are given in Appendix~\ref{sec:grounding_details}.
+
+\paragraph{Inference.} Inference follows Eq.~\eqref{eq:conditional_joint} in one pass, without iteration or feedback:
+(1)~for each lesion, $P(h\mid L)$, the credible set $\mathcal{S}_L$ and the normal tissue of each candidate; a lesion farther
+than $10$\,mm from every credible host has an unknown host and is at most uncertain; (2)~for each anchor and each
+$h\in\mathcal{S}_L$, the existence test and the decision of Table~\ref{tab:decision}, which must agree across the credible
+set, otherwise the anchor is uncertain; (3)~for an accepted anchor, the extent $\hat\xi_a=\arg\max_\xi w^0_a(\xi)$. The
+stage-1 segmentation is the union of the chosen extents, each reported with its host credible set and role (primary, local
+invasion, distant).
+
 
 \section{Stage-1 reasoning details}
 \label{sec:reasoning_details}

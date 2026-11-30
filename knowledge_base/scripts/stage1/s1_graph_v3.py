@@ -13,7 +13,7 @@ Graph per scan and mode (BP, VT, BP+VT; candidates = 26-connected components >= 
   regions = whole-organ cores; contested regions (U_a & U_b of the step-2g pairs) by the KB relation of the two entities:
             supply_drain / vessel_vessel / same_entity (-> counted as that organ's core) / adjacent / vessel_organ / organ_organ /
             other_edge; excluded organ cores; outside every organ territory.
-Member labels (in order): U-size (< 1 ml); U-region (dominant region outside / excluded / organ_organ / other_edge); V, W or R
+Member labels (in order): U-size (not RECIST-measurable, see below; was < 1 ml before 29 Nov); U-region (dominant region outside / excluded / organ_organ / other_edge); V, W or R
 explanation; else unexplained.
   V vessel: >= 50% of the candidate in vessel whole cores (KB vessel_artery / vessel_vein) or supply_drain / vessel_vessel contested
     regions; clause: candidate thickness (2 x max EDT, mm) <= q90 of the same vessel's thickness (2 x EDT inside its core) outside the
@@ -34,6 +34,14 @@ is kept by 2g as one neutral node 'pelvic_reproductive_unresolved' (npz u0_core)
 members passed only single-mask checks, so wherever it overlaps the territory of a usable whole organ (which passed the full joint
 checks) those voxels belong to that organ alone: node core = node territory = node minus every other usable territory; other organs'
 cores and territories are untouched and no contested region is created with the node. Scans without the node are unchanged.
+RECIST alignment (29 Nov, user; claude/o1_bordering_plan_2026-11-29.md): a candidate is measurable (RECIST 1.1) when its longest
+diameter in the acquisition plane is >= max(10 mm, 2 x slice thickness); otherwise it is a non-measurable small lesion (member
+'U-size'). Acquisition plane = slices along the largest-spacing axis (isotropic grids: the axis closest to patient S-I). Longest
+diameter = maximum over slices of the Feret diameter of the slice's voxels (voxel corners, so a single voxel has its pixel diagonal).
+O1 features (29 Nov): for outside-dominant measurable candidates, per usable whole organ (not the g3 node) near it: enclosure = share
+of the candidate inside that organ's territory after slice-wise hole filling (scipy binary_fill_holes on each slice of the slice
+axis), contact = share of the candidate's surface voxels within max(2 mm, voxel diagonal) of that territory. Columns bord_encl /
+bord_encl_org (best enclosure) and bord_cont / bord_cont_org (best contact). Graph facts only; their use is decided in 6g.
 Fragment groups: candidates within tau = max(5 mm, largest spacing) sharing the dominant whole organ (or both outside organs).
 Group decision: pruned if every member is V/W/R; uncertain if any member is U-* or members are partly explained; kept otherwise.
 
@@ -57,10 +65,20 @@ OUTD = os.path.join(paths.ledger_dir(), 'graph_v3')
 KBD = os.path.abspath(os.path.join(HERE, '..', '..'))
 EXCL_FLAGS = ('small', 'spatial', 'not_between')
 VES = ('vessel_artery', 'vessel_vein'); HOLLOW = ('hollow_organ',)
-SIZE_FLOOR_ML = 1.0
+# --wa (30 Nov 2026, claude/stage1_final_feature_round_plan_2026-11-30.md; off by default = identical to f0efc9fe):
+#   W stays CT-only (W1 on MR rejected 30 Nov: neither the HU window nor an MR Otsu split finds the wall; the CT rule is a hollow-organ
+#   content / soft-tissue rule; otsu_wall kept for the diagnostic s1_wall_diag.py only); continuous explanation quantities v_ratio,
+#   r_protr, r_rim (w_ratio / w_ref_mm / w_thick_mm still written on CT for the record, not classifier features); A appearance relative to the host's normal ring in the
+#   same scan (unitless; ring excludes only the SAME mode's candidates; expert labels never used); ring statistics exported.
+WA = False
+A_COLS = ['a_dloc_I', 'a_dlogs_I', 'a_dlogs_D1', 'a_dlogs_LoG', 'a_dlognu_I', 'a_dlognu_D1', 'a_dlognu_LoG', 'a_lognu_ring_I',
+          'a_lognu_ring_D1', 'a_dloc_shell_I', 'a_dlogs_shell_I', 'a_core_rim_I']
+WA_COLS = ['w_ref_mm', 'w_thick_mm', 'w_ratio', 'v_ratio', 'r_protr', 'r_rim'] + A_COLS + ['n_int', 'ring_n', 'ring_med_I', 'ring_mad_I', 'nu_c_I', 'nu_r_I', 'a_note']
+RECIST_MIN_MM = 10.0                                                 # RECIST 1.1 measurable lesion: >= 10 mm (or 2 x slice thickness)
 U_REGIONS = ('outside', 'excl', 'c_organ_organ', 'c_other_edge')
 COLS = ['ds', 'case', 'site', 'tumour_free', 'mod', 'mode', 'cid', 'ml', 'lab', 'in_scope', 'in_frac', 'dice_t', 'dom', 'dom_share',
-        'host', 'host_cat', 'thick_mm', 'member', 'V', 'W', 'R', 'group', 'group_n', 'decision', 'set_aside', 'note']
+        'host', 'host_cat', 'thick_mm', 'member', 'V', 'W', 'R', 'group', 'group_n', 'decision', 'set_aside', 'note',
+        'ld_mm', 'measurable', 'bord_encl', 'bord_encl_org', 'bord_cont', 'bord_cont_org']
 
 
 def category(kb, a, b):
@@ -145,6 +163,31 @@ def unpack(z, key, off, crop):
     return out if out.any() else None
 
 
+def slice_axis(aff, sp):
+    """acquisition-plane normal: the largest-spacing axis; isotropic grid: the voxel axis closest to patient S-I"""
+    if max(sp) > 1.01 * min(sp): return int(np.argmax(sp))
+    d = np.abs(np.asarray(aff)[:3, :3]) / np.linalg.norm(np.asarray(aff)[:3, :3], axis=0)
+    return int(np.argmax(d[2]))
+
+
+def longest_diameter(m, sp, ax):
+    """RECIST longest diameter (mm): max over slices along ax of the in-plane Feret diameter of the voxels (corners)"""
+    from scipy.spatial import ConvexHull
+    ip = [k for k in range(3) if k != ax]; s2 = np.array([sp[k] for k in ip]); best = 0.0
+    off = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], float)
+    for z in np.flatnonzero(m.any(axis=tuple(ip))):
+        pts = np.argwhere(np.take(m, z, axis=ax))
+        if len(pts) > 4000: pts = pts[ConvexHull(pts.astype(float)).vertices] if len(np.unique(pts[:, 0])) > 1 and len(np.unique(pts[:, 1])) > 1 else pts
+        c = ((pts[:, None, :] + off[None]) * s2).reshape(-1, 2)
+        try:
+            c = c[ConvexHull(c).vertices]
+        except Exception:
+            pass
+        dd = np.sqrt(((c[:, None, :] - c[None]) ** 2).sum(-1)).max()
+        best = max(best, float(dd))
+    return best
+
+
 def thick(m, sp):
     return float(2 * ndimage.distance_transform_edt(np.pad(m, 1), sampling=sp).max()) if m.any() else 0.0
 
@@ -163,6 +206,102 @@ def ref_q90(mask, sp, excl_box, hu=None):
     return float(np.percentile(v, 90)) if v.size >= 50 else None
 
 
+def otsu(v, bins=256):
+    h, e = np.histogram(v, bins=bins); c = (e[:-1] + e[1:]) / 2; w = np.cumsum(h); w2 = w[-1] - w
+    m1 = np.cumsum(h * c) / np.maximum(w, 1); m2 = ((h * c).sum() - np.cumsum(h * c)) / np.maximum(w2, 1)
+    return float(c[np.argmax(w * w2 * (m1 - m2) ** 2)])
+
+
+def otsu_wall(I, core, sp):
+    """W1: wall tissue of a hollow organ on MR = the Otsu class (on the core's own intensities, 1st-99th percentile) whose voxels lie
+    nearer the core boundary; returned as a crop mask by intensity (the same rule then classifies the candidate's voxels)"""
+    if core is None: return None
+    v = I[core.sl][core.m].astype(np.float64)
+    if v.size < 200: return None
+    lo, hi = np.percentile(v, [1, 99]); vv = np.clip(v, lo, hi); t = otsu(vv)
+    d = ndimage.distance_transform_edt(np.pad(core.m, 1), sampling=sp)[1:-1, 1:-1, 1:-1][core.m]
+    low = vv <= t
+    if low.sum() < 50 or (~low).sum() < 50: return None
+    return (I <= t) if np.median(d[low]) < np.median(d[~low]) else (I > t)
+
+
+def _tnu(y, seed=0):
+    """Student-t tail weight nu of a 1-D sample (stage-2 VB, as the tail study); None if < 50 points; at most 4000 points"""
+    from pancia_kb.stage2 import tails as TL
+    y = np.asarray(y, np.float64)
+    if len(y) < 50: return None
+    if len(y) > 4000: y = np.random.default_rng(seed).choice(y, 4000, replace=False)
+    sd = y.std()
+    if not np.isfinite(sd) or sd <= 0: return None
+    m, _, _ = TL._one(((y - np.median(y)) / sd)[:, None], True)
+    return float(m.nu_k[0])
+
+
+def _robust(v):
+    if len(v) < 20: return None, None
+    med = float(np.median(v)); mad = float(1.4826 * np.median(np.abs(v - med)))
+    return med, mad
+
+
+def appearance(I, lb, j, ob, sp, sax, hc, ht):
+    """A features of candidate j (label map lb of its mode) relative to its host's normal ring in the same scan. Ring: host-core voxels
+    > 5 mm from every candidate of the mode, >= 3 mm inside host u candidate, nearest first up to the interior's voxel count (>= 50),
+    within 35 mm. Shell: 0-5 mm outside the candidate inside the host territory, no candidate. Statistics in-plane: I, D1 (forward
+    differences, both in-plane axes), LoG (sigma 1 mm); clearance inside the candidate: I none, D1 one in-plane voxel, LoG 2 mm.
+    Location / scale: median / MAD at native resolution; nu: Student-t on the 3 mm grid (>= 50 points). All outputs unitless."""
+    out = {k: np.nan for k in A_COLS}
+    if hc is None: return out
+    k_ = [int(np.ceil(40 / s)) for s in sp]
+    win = tuple(slice(max(0, o.start - k), min(n, o.stop + k)) for o, k, n in zip(ob, k_, lb.shape))
+    L = lb[win]; c = L == j; allc = L > 0
+    H = hc.win(win); T = ht.win(win) if ht is not None else H
+    X = I[win].astype(np.float32); ip = [a for a in range(3) if a != sax]
+    D1 = []
+    for a in ip:
+        d_ = np.full(X.shape, np.nan, np.float32); lo = [slice(None)] * 3; hi = [slice(None)] * 3; lo[a] = slice(0, -1); hi[a] = slice(1, None)
+        d_[tuple(lo)] = X[tuple(hi)] - X[tuple(lo)]; D1.append(d_)
+    sig = [1.0 / sp[a] if a != sax else 0.0 for a in range(3)]; LoG = np.zeros(X.shape, np.float32)
+    for a in ip:
+        o = [0, 0, 0]; o[a] = 2; LoG += ndimage.gaussian_filter(X, sig, order=o)
+    dco = ndimage.distance_transform_edt(~c, sampling=sp); dall = ndimage.distance_transform_edt(~allc, sampling=sp)
+    dci = ndimage.distance_transform_edt(np.pad(c, 1), sampling=sp)[1:-1, 1:-1, 1:-1]
+    dh = ndimage.distance_transform_edt(np.pad(H | c, 1), sampling=sp)[1:-1, 1:-1, 1:-1]
+    n_int = int(c.sum()); el = H & (dall > 5) & (dh >= 3) & (dco <= 35)
+    out.update(n_int=n_int, ring_n=0)
+    if el.sum() < 50: return out
+    fi = np.flatnonzero(el.ravel()); fi = fi[np.argsort(dco.ravel()[fi], kind='stable')][:max(n_int, 50)]
+    ring = np.zeros(X.shape, bool); ring.ravel()[fi] = True
+    grid = np.zeros(X.shape, bool); st = [max(1, int(round(3.0 / s))) for s in sp]; grid[::st[0], ::st[1], ::st[2]] = True
+    dmin = min(sp[a] for a in ip)
+    regs = {'I': (c, ring), 'D1': (c & (dci >= dmin), ring), 'LoG': (c & (dci >= 2.0), ring)}
+    def vals(stat, R):
+        if stat == 'I': return X[R]
+        if stat == 'LoG': return LoG[R]
+        v = np.concatenate([d_[R] for d_ in D1]); return v[np.isfinite(v)]
+    res = {}
+    for stat, (Rc, Rr) in regs.items():
+        mc, sc = _robust(vals(stat, Rc)); mr, sr = _robust(vals(stat, Rr))
+        nc_ = _tnu(vals(stat, Rc & grid)); nr_ = _tnu(vals(stat, Rr & grid))
+        res[stat] = (mc, sc, mr, sr, nc_, nr_)
+    mc, sc, mr, sr, nc_, nr_ = res['I']
+    out.update(ring_n=int(ring.sum()), ring_med_I=mr, ring_mad_I=sr, nu_c_I=nc_, nu_r_I=nr_)
+    if mr is None or not sr: return out
+    if mc is not None: out['a_dloc_I'] = (mc - mr) / sr
+    for stat in ('I', 'D1', 'LoG'):
+        mc, sc, mr_, sr_, nc_, nr_ = res[stat]
+        if sc and sr_: out[f'a_dlogs_{stat}'] = float(np.log(sc / sr_))
+        if nc_ and nr_: out[f'a_dlognu_{stat}'] = float(np.log(nc_) - np.log(nr_))
+    if res['I'][5]: out['a_lognu_ring_I'] = float(np.log(res['I'][5]))
+    if res['D1'][5]: out['a_lognu_ring_D1'] = float(np.log(res['D1'][5]))
+    sh = (dco > 0) & (dco <= 5) & T & ~allc
+    ms, ss = _robust(X[sh])
+    if ms is not None: out['a_dloc_shell_I'] = (ms - mr) / sr
+    if ss: out['a_dlogs_shell_I'] = float(np.log(ss / sr))
+    mcore, _ = _robust(X[c & (dci > 2.0)]); mrim, _ = _robust(X[c & (dci <= 2.0)])
+    if mcore is not None and mrim is not None: out['a_core_rim_I'] = (mcore - mrim) / sr
+    return {k: (round(float(v), 4) if isinstance(v, (float, np.floating)) and np.isfinite(v) else v) for k, v in out.items()}
+
+
 def one(kb, ds, case, tf):
     site = EX.SITE_ENTITY.get(ds, ''); base = dict(ds=ds, case=case, site=site, tumour_free=tf)
     img = f'{ds}/{case}'; js = os.path.join(ANAT, img + '.json')
@@ -174,6 +313,7 @@ def one(kb, ds, case, tf):
     tp = os.path.join(S, 'TotalSegmentator', ds, case + '_organ.nii.gz'); lp = os.path.join(R, ds, 'labels', case + '_seg.nii.gz')
     ip = os.path.join(R, ds, 'images', case + '.nii.gz')
     bimg = nib.load(bp); sp = tuple(float(x) for x in bimg.header.get_zooms()[:3]); vml = np.prod(sp) / 1000
+    sax = slice_axis(bimg.affine, sp); min_ld = max(RECIST_MIN_MM, 2 * sp[sax])
     B = np.asanyarray(bimg.dataobj) > 0; V = np.asanyarray(nib.load(vp).dataobj) > 0
     if not (B.shape == V.shape == tuple(meta['shape'])): return [dict(base, note='grid mismatch')]
     U = B | V
@@ -200,7 +340,7 @@ def one(kb, ds, case, tf):
     B, V = B[crop], V[crop]
     T = (np.isin(EX._read_labels(lp), EX.APPEARANCE[ds]['tumour']) if os.path.exists(lp) else np.zeros(meta['shape'], bool))[crop]
     I = None
-    if mod == 'CT' and os.path.exists(ip):
+    if (mod == 'CT' or WA) and os.path.exists(ip):
         Xf = np.asanyarray(nib.load(ip).dataobj); Xf = Xf[..., 0] if Xf.ndim == 4 else Xf
         I = np.asarray(Xf[crop], dtype=np.float32); del Xf
     names = json.load(open(tp.replace('_organ.nii.gz', '_organ_labels.json')))['labels']   # evaluation scope only
@@ -263,7 +403,12 @@ def one(kb, ds, case, tf):
     core_any = np.zeros(shp, bool)
     for c in W_core.values(): core_any[c.sl] |= c.m
     maxsp = max(sp); tau = max(5.0, maxsp); edge_mm = max(2.0, float(np.sqrt(sum(s * s for s in sp))))
-    softt = (I >= -20) & (I <= 150) if I is not None else None
+    softt = (I >= -20) & (I <= 150) if (I is not None and mod == 'CT') else None
+    mrw = {}
+    def mr_wall(w):                                                    # W1 (--wa, MR): the organ's wall class in this scan
+        if w not in mrw:
+            mrw[w] = otsu_wall(I, W_core[w], sp)
+        return mrw[w]
     lbT, nT = ndimage.label(T, structure=EX.STRUCT26); tsz = np.bincount(lbT.ravel(), minlength=nT + 1)
     rows = []
     for mode, M in (('BP', B), ('VT', V), ('BP+VT', B | V)):
@@ -290,7 +435,31 @@ def one(kb, ds, case, tf):
             r = dict(base, mode=mode, cid=j, ml=round(ml, 4), lab=lab, in_scope=bool(insc), in_frac=round(in_frac, 3), dice_t=round(dice_t, 3),
                      dom=dom, dom_share=round(dsh, 3), host=host, host_cat=W_cat.get(host, ''), thick_mm=round(th, 2), V=False, W=False, R=False)
             exbox = tuple(slice(max(0, s.start - int(np.ceil(10 / q))), min(n_, s.stop + int(np.ceil(10 / q)))) for s, q, n_ in zip(ob, sp, shp))
-            if ml < SIZE_FLOOR_ML:
+            ld = longest_diameter(cb, sp, sax); r.update(ld_mm=round(ld, 1), measurable=bool(ld >= min_ld))
+            if dom == 'outside' and r['measurable']:                     # O1 graph facts (used in 6g)
+                surf = cb & ~ndimage.binary_erosion(cb); best_e, best_c = (0.0, ''), (0.0, '')
+                for w, t in W_terr.items():
+                    if w == NODE: continue
+                    tp_ = t.win(pad)
+                    if not tp_.any(): continue
+                    dist = ndimage.distance_transform_edt(~tp_, sampling=sp)
+                    cshare = float((dist[surf] <= edge_mm).mean()) if surf.any() else 0.0
+                    # enclosure: territory filled slice-wise on the territory's in-plane extent, candidate's slices
+                    wbox = tuple(t.sl[k] if k != sax else pad[k] for k in range(3))
+                    tw = t.win(wbox); fl = np.zeros_like(tw)
+                    for z in range(tw.shape[sax]):
+                        sl_ = [slice(None)] * 3; sl_[sax] = z; sl_ = tuple(sl_)
+                        if tw[sl_].any(): fl[sl_] = ndimage.binary_fill_holes(tw[sl_])
+                    cw = np.zeros(tuple(b.stop - b.start for b in wbox), bool)
+                    lo_ = [max(a.start, b.start) for a, b in zip(pad, wbox)]; hi_ = [min(a.stop, b.stop) for a, b in zip(pad, wbox)]
+                    if all(l < h for l, h in zip(lo_, hi_)):
+                        cw[tuple(slice(l - b.start, h - b.start) for l, h, b in zip(lo_, hi_, wbox))] = \
+                            cb[tuple(slice(l - a.start, h - a.start) for l, h, a in zip(lo_, hi_, pad))]
+                    eshare = float((fl & cw).sum()) / nc
+                    if eshare > best_e[0]: best_e = (eshare, w)
+                    if cshare > best_c[0]: best_c = (cshare, w)
+                r.update(bord_encl=round(best_e[0], 3), bord_encl_org=best_e[1], bord_cont=round(best_c[0], 3), bord_cont_org=best_c[1])
+            if not r['measurable']:
                 r['member'] = 'U-size'
             elif dom in U_REGIONS:
                 r['member'] = 'U-region'
@@ -307,16 +476,24 @@ def one(kb, ds, case, tf):
                         if vm[w] <= 0: break
                         vb = W_core[w] | Cves.get(w) if w in W_core else Cves[w]
                         q = ref_q90(vb.full(), sp, exbox)
+                        if WA and q is not None and 'v_ratio' not in r and q > 0: r['v_ratio'] = round(th / q, 3)
                         if q is not None and th <= q: r['V'] = True; break
                 # W: hollow whole core, CT
-                if I is not None:
+                if softt is not None:                              # W: CT only (30 Nov: W1 on MR rejected, claude/wall_definition_diagnostic_2026-11-30.md)
                     hm = {w: float((W_core[w].win(pad) & cb).sum()) / nc for w in W_core if W_cat.get(w) in HOLLOW}
                     if hm:
                         w = max(hm, key=hm.get)
                         if hm[w] >= 0.5:
-                            q = ref_q90(W_core[w].full(), sp, exbox, softt)
-                            cs = cb & softt[pad]
-                            if q is not None and thick(cs, sp) <= q: r['W'] = True
+                            sw = softt if softt is not None else mr_wall(w)
+                            if sw is not None:
+                                q = ref_q90(W_core[w].full(), sp, exbox, sw)
+                                cs = cb & sw[pad]
+                                if q is not None:
+                                    tw = thick(cs, sp)
+                                    if WA:
+                                        r.update(w_ref_mm=round(q, 2), w_thick_mm=round(tw, 2))
+                                        if q > 0: r['w_ratio'] = round(tw / q, 3)
+                                    if tw <= q: r['W'] = True
                 # R: rim at a whole-organ territory boundary, or adjacent / vessel_organ contested
                 bnd = np.zeros(cb.shape, bool)
                 for w, t in W_terr.items():
@@ -325,6 +502,11 @@ def one(kb, ds, case, tf):
                     if not tp_.any(): continue
                     bnd |= tp_ & ~ndimage.binary_erosion(tp_, border_value=1)
                 near = (ndimage.distance_transform_edt(~bnd, sampling=sp)[cb] <= edge_mm).mean() if bnd.any() else 0.0
+                if WA:
+                    r['r_rim'] = round(float(near), 3)
+                    if host and host != NODE:
+                        ht_ = W_terr[host].win(pad); o_ = cb & ~ht_
+                        r['r_protr'] = round((float(ndimage.distance_transform_edt(~ht_, sampling=sp)[o_].max()) if o_.any() else 0.0) / maxsp, 3)
                 rel = near >= 0.5 or (float(((C['adjacent'][pad] | C['vessel_organ'][pad]) & cb).sum()) / nc) >= 0.5
                 if rel and th <= 2 * maxsp and W_cat.get(host) not in HOLLOW and host != NODE:   # design fix 1: hollow-organ walls only via W
                     prot = 0.0
@@ -333,6 +515,11 @@ def one(kb, ds, case, tf):
                         if out.any(): prot = float(ndimage.distance_transform_edt(~ht, sampling=sp)[out].max())
                     r['R'] = prot <= maxsp
                 r['member'] = 'explained' if (r['V'] or r['W'] or r['R']) else 'unexplained'
+            if WA and I is not None:                                   # a failure here must never drop the scan's graph rows
+                try:
+                    r.update(appearance(I, lb, j, ob, sp, sax, W_core.get(host), W_terr.get(host)))
+                except Exception as e_:
+                    r['a_note'] = 'appearance error ' + repr(e_)[:80]
             cands.append((r, pad, cb, 'outside' if (dom == 'outside' or not host) else host))
         # fragment groups: tau, same dominant whole organ (host) or both outside
         k = len(cands); parent = list(range(k))
@@ -368,7 +555,9 @@ def one(kb, ds, case, tf):
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--jobs', required=True); ap.add_argument('--tag', required=True)
     ap.add_argument('--only', default=''); ap.add_argument('--budget', type=float, default=1e9)
+    ap.add_argument('--wa', action='store_true', help='W on MR + W2 + appearance features (30 Nov plan)')
     a = ap.parse_args()
+    global WA; WA = a.wa; cols = COLS + WA_COLS if WA else COLS
     J = pd.concat([pd.read_csv(f if os.path.isabs(f) else os.path.join(paths.ledger_dir(), 'evidence_screen', f)) for f in a.jobs.split(',')])
     J = J.drop_duplicates(['ds', 'case']); J['case'] = J.case.astype(str)
     if a.only: J = J[(J.ds + '/' + J.case).isin(a.only.split(','))]
@@ -388,8 +577,8 @@ def main():
             rows = [dict(ds=ds, case=case, note='error ' + repr(e)[:120] + ' ' + traceback.format_exc().splitlines()[-2][:80])]
         new = not os.path.exists(out)
         with open(out, 'a', newline='') as fh:
-            w = csv.DictWriter(fh, COLS, extrasaction='ignore'); new and w.writeheader()
-            for r in rows: w.writerow({k: r.get(k, '') for k in COLS})
+            w = csv.DictWriter(fh, cols, extrasaction='ignore'); new and w.writeheader()
+            for r in rows: w.writerow({k: r.get(k, '') for k in cols})
         n += 1
     left = sum((d, c) not in done for d, c in zip(J.ds, J.case)) - n
     print(f'processed {n}; remaining {left}; {time.time() - t0:.0f}s', flush=True)
