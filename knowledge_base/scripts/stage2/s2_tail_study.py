@@ -229,7 +229,12 @@ def _records(O):
     for fn in sorted(glob.glob(os.path.join(O, 'records*.jsonl'))):
         rs += [json.loads(l) for l in open(fn) if l.strip()]
     out, seen = [], set()
+    # 1 Dec 2026 (user): tumour-free scans = cohort/r2seg_tumour_free.csv status 'negative' only, applied at summary time. The records
+    # of 26 Oct predate the 16 Nov rule (they sampled index status 'no_tumour', which includes unannotated FLARE23 liver / pancreas
+    # scans) and the 1 Dec correction (3 NSCLC-Radiomics scans with an empty label; duplicate 071_t2): such negative records are dropped.
+    negk = {(a, os.path.basename(f)) for a, f in EX.negative_list(paths.root('R2Seg'))}
     for r in rs:                       # a scan done by two overlapping runs appears twice (identical: seeded); keep the first
+        if r.get('kind') == 'negative_scan' and (r['ds'], r['file']) not in negk: continue
         if 'fits' in r and (r['ds'], r['file']) not in seen:
             seen.add((r['ds'], r['file'])); out.append(r)
     return out

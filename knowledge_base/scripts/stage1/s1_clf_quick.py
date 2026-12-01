@@ -37,6 +37,16 @@ WFEAT = ['v_ratio', 'r_protr', 'r_rim']
 AFEAT = ['a_dloc_I', 'a_dlogs_I', 'a_dlogs_D1', 'a_dlogs_LoG', 'a_dlognu_I', 'a_dlognu_D1', 'a_dlognu_LoG', 'a_lognu_ring_I',
          'a_lognu_ring_D1', 'a_dloc_shell_I', 'a_dlogs_shell_I', 'a_core_rim_I']
 NEWF = WFEAT + AFEAT
+# 1 Dec 2026 (user, VT false-group audit): the tumour-free reference is read from the cohort file at build time, so a correction of the
+# cohort file applies to every design and v3 analysis without touching the step-4g outputs or the jobs files. Scans marked tumour-free
+# in the 4g output whose cohort status is no longer 'negative' (3 NSCLC-Radiomics scans with an empty label -> 'unannotated'; the
+# duplicate Prostate158 image 071_t2 -> 'duplicate') are dropped: they are neither labelled tumour scans nor tumour-free.
+TF_COHORT = os.path.join(os.path.dirname(L), 'cohort', 'r2seg_tumour_free.csv')
+
+
+def tf_negative():
+    t = pd.read_csv(TF_COHORT, dtype={'case': str}); t = t[t.status == 'negative']
+    return set(zip(t.ds, t.case))
 
 
 def auc(y, s):
@@ -56,6 +66,8 @@ def build(graph=None, aug='augment_e2j'):
     k = ['ds', 'case', 'mode', 'cid']
     d = d.merge(f[k + ['elong', 'sph', 'nsl', 'maxsp']], on=k, how='left').merge(e[k + ['llr']], on=k, how='left')
     for c in ('in_scope', 'tumour_free', 'measurable', 'V', 'W', 'R'): d[c] = d[c].astype(str) == 'True'
+    neg = tf_negative(); drop = d.tumour_free & ~pd.Series([(a, b) in neg for a, b in zip(d.ds, d.case)], index=d.index)
+    d = d[~drop].copy()                                               # 1 Dec 2026: tumour-free reference from the cohort file (see TF_COHORT)
     d['lml'] = np.log10(d.ml); d['lel'] = np.log10(d.elong.clip(lower=1)); d['lld'] = np.log10(d.ld_mm.clip(lower=0.1))
     d['thk_rel'] = d.thick_mm / d.maxsp; d['nsl_mm'] = d.nsl * d.maxsp; d['ct'] = (d['mod'] == 'CT').astype(int)
     gk = ['ds', 'case', 'mode', 'group']
@@ -70,12 +82,24 @@ def build(graph=None, aug='augment_e2j'):
     return d.reset_index(drop=True), X.reset_index(drop=True)
 
 
+# 1 Dec 2026 (user): imbalance diagnostic. S1_WEIGHTS=mode additionally gives the agent settings (modes) equal weight within each
+# site and class (VT has ~800 training rows vs ~2,200 for BP and BP+VT). Default (unset): sites equal within class, rows equal within
+# a site (the adopted weighting). Diagnostic only; nothing adopted from it (claude/mode_weight_diagnostic_plan_2026-12-01.md).
+WEIGHTS = os.environ.get('S1_WEIGHTS', '')
+
+
 def weights(d):
-    w = np.zeros(len(d)); y = (d.lab == 'T').to_numpy(); s = d.site.to_numpy()
+    w = np.zeros(len(d)); y = (d.lab == 'T').to_numpy(); s = d.site.to_numpy(); md = d['mode'].to_numpy()
     for c in (True, False):
         ss = np.unique(s[y == c])
         for q in ss:
-            m = (y == c) & (s == q); w[m] = 1.0 / (m.sum() * len(ss))
+            m = (y == c) & (s == q)
+            if WEIGHTS == 'mode':
+                ms = np.unique(md[m])
+                for k in ms:
+                    mk = m & (md == k); w[mk] = 1.0 / (mk.sum() * len(ms) * len(ss))
+            else:
+                w[m] = 1.0 / (m.sum() * len(ss))
     return w * len(d) / w.sum()
 
 

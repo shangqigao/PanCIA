@@ -177,8 +177,8 @@ fig.tight_layout(); fig.savefig(O+'s1_wall_check.pdf',bbox_inches='tight',dpi=22
 # (data: knowledge_base/scripts/stage1/s1_paper_sweep_data.py)
 sw=pd.read_csv(D+'threshold_sweep.csv')
 VS=[('S0','-','S0 (geometry + graph)'),('SA',(0,(4,2)),'SA (S0 + appearance)')]
-PAN=[('miss','a  Decidable lesions missed (%)'),('false_acc','b  False groups accepted (%)'),('tf_scans','c  Tumour-free scans flagged (of 139)')]
-YMAX={'miss':48,'false_acc':40,'tf_scans':140}
+PAN=[('miss','a  Decidable lesions missed (%)'),('false_acc','b  False groups accepted (%)'),('tf_scans','c  Tumour-free scans flagged (of 135)')]
+YMAX={'miss':48,'false_acc':40,'tf_scans':135}
 for sch,fn,xl in [('loso','s1_threshold_sweep_loso','leave one site out'),('scan','s1_threshold_sweep_scan','5-fold cross-validation by scan')]:
     fig,axs=plt.subplots(1,3,figsize=(7.0,2.45))
     for ax,(col,tt) in zip(axs,PAN):

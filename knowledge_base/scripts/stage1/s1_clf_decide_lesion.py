@@ -109,8 +109,8 @@ def report(g, l, thr, ntf):
 def main():
     import argparse
     ap = argparse.ArgumentParser(); ap.add_argument('--set', default='noproto'); ap.add_argument('--cv', choices=['site', 'scan'], default='site'); a = ap.parse_args()
-    od = os.path.join(Q.L, 'decision_s1', 'clf_decide_lesion' + ('' if a.set == 'noproto' else '_' + a.set) + ('' if a.cv == 'site' else '_cvscan') + ('' if Q.GRAPH == 'design_r.csv' else '__' + Q.GRAPH[:-4])); os.makedirs(od, exist_ok=True); t0 = time.time()
-    g, l, thr, ntf = run(a.set, a.cv); txt = f'{a.set} classifier, cv {a.cv}, lesion-level detection threshold, nested LOSO; {time.time() - t0:.0f}s\n' + report(g, l, thr, ntf)
+    od = os.path.join(Q.L, 'decision_s1', 'clf_decide_lesion' + ('' if a.set == 'noproto' else '_' + a.set) + ('' if a.cv == 'site' else '_cvscan') + ('' if Q.GRAPH == 'design_r.csv' else '__' + Q.GRAPH[:-4]) + ('__w' + Q.WEIGHTS if Q.WEIGHTS else '')); os.makedirs(od, exist_ok=True); t0 = time.time()   # 1 Dec: __wmode = mode-equal weights (diagnostic)
+    g, l, thr, ntf = run(a.set, a.cv); txt = f'{a.set} classifier, cv {a.cv}, weights {Q.WEIGHTS or "sites equal"}, lesion-level detection threshold, nested; {time.time() - t0:.0f}s\n' + report(g, l, thr, ntf)
     g.to_csv(os.path.join(od, 'groups.csv'), index=False); l.to_csv(os.path.join(od, 'lesions.csv'), index=False)
     run.cands.to_csv(os.path.join(od, 'cands.csv'), index=False)
     print(txt); open(os.path.join(od, 'report.txt'), 'w').write(txt)

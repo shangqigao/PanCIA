@@ -468,7 +468,7 @@ the lesion is flagged and its stage-1 extent is kept. The stage-1 decision is no
         Dataset & Cancer types & CT scans & MR scans & Tumor-free/Total scans \\
         \midrule
         \multicolumn{5}{l}{\textit{Development}} \\
-        R2Seg (tumor)$^{a}$        & 11 &  1,796 & 2,410 &  139/4,206 \\
+        R2Seg (tumor)$^{a}$        & 11 &  1,796 & 2,410 &  135/4,206 \\
         TotalSegmentator (anatomy) & -- &  1,939 & 1,296 &  NR/3,235 \\
         \textbf{Development total} &    & \textbf{3,735} & \textbf{3,706} & \textbf{NR/7,441} \\
         \midrule
@@ -635,13 +635,13 @@ for one frozen evaluation.
 \paragraph{Data and sampling.}
 R2Seg covers nine cancer sites: breast, cervix, colon, kidney, liver, lung (two collections, pooled), pancreas, prostate and
 urinary bladder. We drew one image per patient and 20 tumour scans per site, with patients disjoint across samples
-(Table~\ref{tab:s1_data}). The 139 scans labelled tumour-free (pancreas 80, prostate 56, lung 3) are an evaluation
-reference only: they are never used to fit a model or to choose a threshold. Each agent setting is analysed separately with
+(Table~\ref{tab:s1_data}). The 135 scans labelled tumour-free (pancreas 80, without pancreatic lesions; prostate 55, without
+significant cancer at biopsy or surgery) are an evaluation reference only: they are never used to fit a model or to choose a threshold. Each agent setting is analysed separately with
 the same code: BiomedParse only (BP), VoxTell only (VT), and their union (BP+VT). A candidate is a 26-connected component of
 at least 0.05\,ml of the raw agent mask. It is \emph{true} if at least half of it lies inside an expert tumour or its Dice
 with the touched tumour is at least 0.1, \emph{false} if it touches no expert tumour, and excluded otherwise. R2Seg
 annotates the primary tumour only, so candidates are scored within the primary organ plus 10\,mm. The design set yields
-12{,}018 candidate rows over the three settings; the classifier is trained on the 5{,}195 in-scope true or false rows of
+11{,}918 candidate rows over the three settings; the classifier is trained on the 5{,}195 in-scope true or false rows of
 the tumour scans (1{,}747 true).
 
 \paragraph{What the classifier learns from.}
@@ -664,13 +664,14 @@ data that include R2Seg collections, so their outlines here are in-distribution 
 \hline
 Sample & Seed & Tumour & Tumour-free & Use\\
 \hline
-v1 & 0 & 180 & 139 & design\\
-v2 & 2 & 160$^{a}$ & 139 & design\\
-\textbf{Design set} & & \textbf{340}$^{b}$ & \textbf{139} & development\\
-v3 & 3 & 160 & 139 & held back\\
+v1 & 0 & 180 & 135 & design\\
+v2 & 2 & 160$^{a}$ & 135 & design\\
+\textbf{Design set} & & \textbf{340}$^{b}$ & \textbf{135}$^{c}$ & development\\
+v3 & 3 & 160 & 135 & held back\\
 \hline
 \multicolumn{5}{l}{$^{a}$ No cervix: too few patients left after v1.}\\
-\multicolumn{5}{l}{$^{b}$ 869 expert lesions.}
+\multicolumn{5}{l}{$^{b}$ 869 expert lesions.}\\
+\multicolumn{5}{l}{$^{c}$ The same scans in every sample; 3 lung scans and 1 duplicate image removed (Section~\ref{sec:s1dev}).}
 \end{tabular}
 \end{table}
 
@@ -838,23 +839,32 @@ member are left uncertain, and so are, in screening mode, groups scoring between
 
 Table~\ref{tab:s1_decision} and Fig.~\ref{fig:s1_lesions} report the held-out results. In detection mode, 6.0\%, 4.0\% and
 2.5\% of decidable lesions are missed (BP, BP+VT, VT), close to the 5\% target; every site except the prostate stays at or
-below 12\%. In screening mode, 2.8--3.9\% of false groups are accepted with BP and BP+VT and 12.7\% with VT, and 12--25 of
-the 139 tumour-free scans contain an accepted group, at the cost of missing 29--43\% of decidable lesions. The
+below 12\%. In screening mode, 2.8--3.9\% of false groups are accepted with BP and BP+VT and 12.7\% with VT, and 9--21 of
+the 135 tumour-free scans contain an accepted group, at the cost of missing 29--43\% of decidable lesions. VT accepts more false
+groups because the thresholds are shared by the three settings (5\% of false groups is met over the settings together, 4.9\%) and
+VT's false outlines are compact and organ-like: a visual audit of the 54 false groups VT accepts in screening mode found mostly
+normal structures (normal pancreas, the anterior fibromuscular stroma of the prostate, bowel content), some lesions the experts did
+not annotate (second breast lesions, lung nodules, renal cysts, post-surgical changes), and three lung scans listed as
+tumour-free that were NSCLC-Radiomics patients without a tumour label. Giving the three settings equal weight in training did
+not change VT's false acceptance (screening, site held out: 12.7\% to 13.1\%; within-site AUC within 0.01 in every setting),
+so it does not come from VT's smaller share of the training candidates (802 of 5{,}195); VT's false outlines resemble tumours
+in the features themselves. These three scans, and one prostate image that duplicated
+another, were removed from the tumour-free reference; all tumour-free figures are for the corrected 135 scans. The
 thresholds chosen without the held-out site are stable (detection 0.04--0.11, screening 0.83--0.91). The limits of stage~1
 lie mostly outside the decision: of the 869 expert lesions, 179--284 are never outlined by the agent and 74--115 more are
 too small to measure under RECIST.
 
 Table~\ref{tab:s1_decision} also gives version SA and the 5-fold scheme. On seen cancer types, SA lowers the screening miss
-by 3--8 points (to 30.5\%, 23.2\% and 22.4\%) and flags fewer tumour-free scans (10, 25 and 16), and its detection miss stays
+by 3--8 points (to 30.5\%, 23.2\% and 22.4\%) and flags fewer tumour-free scans (7, 21 and 12), and its detection miss stays
 within one point of S0 except under VT (2.7\% vs 1.7\%, 13 vs 8 of 473 decidable lesions), where it exceeded the
 pre-registered limit by one lesion. When the site is held out, SA also misses fewer lesions, but in detection mode it flags
-more tumour-free scans (123, 133 and 65 vs 98, 108 and 48).
+more tumour-free scans (119, 129 and 61 vs 95, 104 and 44).
 
 Figures~\ref{fig:s1_sweep_loso} and~\ref{fig:s1_sweep_scan} follow the operating point between the two thresholds,
 comparing S0 and SA within each validation scheme. Within each held-out fold the acceptance threshold is moved from
 $t_{\mathrm{det}}$ to $t_{\mathrm{scr}}$ in equal steps, using the stored out-of-fold scores without refitting, so the nesting is
 kept; the end points reproduce Table~\ref{tab:s1_decision}. The trade-off is not linear. For S0 with the site held out, the
-first quarter of the way halves the tumour-free scans flagged with BP (98 to 52) and lowers the false groups accepted from
+first quarter of the way halves the tumour-free scans flagged with BP (95 to 49) and lowers the false groups accepted from
 22\% to 13\%, while the lesion miss rises from 6\% to 17\%; the last quarter removes fewer false groups (6\% to 3\%) but raises
 the miss from 31\% to 43\%. With the site held out, SA accepts fewer false groups than S0 at the same point of the path (at a
 quarter: 10\%, 11\% and 24\% vs 13\%, 14\% and 28\% for BP, BP+VT and VT) but misses as many or more lesions (18\%, 12\% and
@@ -886,7 +896,7 @@ Table~\ref{tab:s1_decision}. (a)~Decidable expert lesions not accepted. (b)~Fals
 \begin{table*}[t]
 \centering\small
 \caption{Decision with the two thresholds for both versions and both validation schemes (869 expert lesions in 340 tumour
-scans; 139 tumour-free scans). LOSO: nested leave-one-site-out (unseen cancer types); 5-fold: nested 5-fold cross-validation by
+scans; 135 tumour-free scans). LOSO: nested leave-one-site-out (unseen cancer types); 5-fold: nested 5-fold cross-validation by
 scan (seen cancer types). Miss: decidable expert lesions not accepted. Worst: the highest miss of any held-out site (the
 prostate for S0, LOSO). False acc.: false groups accepted in tumour scans. TF scans: tumour-free scans with at least one
 accepted group. Values are BP\,/\,BP+VT\,/\,VT.}
@@ -897,11 +907,11 @@ accepted group. Values are BP\,/\,BP+VT\,/\,VT.}
  & & \multicolumn{4}{c}{Detection threshold} & \multicolumn{3}{c}{Screening threshold}\\
 Version & Scheme & Miss (\%) & Worst (\%) & False acc. (\%) & TF scans & Miss (\%) & False acc. (\%) & TF scans\\
 \hline
-S0 & LOSO & 6.0\,/\,4.0\,/\,2.5 & 25.9\,/\,20.6\,/\,36.7 & 22.2\,/\,23.5\,/\,36.7 & 98\,/\,108\,/\,48 & 43.4\,/\,33.3\,/\,29.2 & 2.8\,/\,3.9\,/\,12.7 & 12\,/\,25\,/\,18\\
-SA & LOSO & 4.8\,/\,2.9\,/\,2.1 & 17.6\,/\,13.3\,/\,16.7 & 27.0\,/\,28.2\,/\,37.5 & 123\,/\,133\,/\,65 & 36.7\,/\,29.3\,/\,29.2 & 3.7\,/\,4.7\,/\,13.5 & 14\,/\,22\,/\,12\\
+S0 & LOSO & 6.0\,/\,4.0\,/\,2.5 & 25.9\,/\,20.6\,/\,36.7 & 22.2\,/\,23.5\,/\,36.7 & 95\,/\,104\,/\,44 & 43.4\,/\,33.3\,/\,29.2 & 2.8\,/\,3.9\,/\,12.7 & 9\,/\,21\,/\,14\\
+SA & LOSO & 4.8\,/\,2.9\,/\,2.1 & 17.6\,/\,13.3\,/\,16.7 & 27.0\,/\,28.2\,/\,37.5 & 119\,/\,129\,/\,61 & 36.7\,/\,29.3\,/\,29.2 & 3.7\,/\,4.7\,/\,13.5 & 11\,/\,18\,/\,8\\
 \hline
-S0 & 5-fold & 5.4\,/\,3.2\,/\,1.7 & 17.6\,/\,7.8\,/\,13.3 & 21.0\,/\,23.2\,/\,37.5 & 98\,/\,112\,/\,64 & 38.6\,/\,29.1\,/\,25.8 & 2.0\,/\,3.0\,/\,11.2 & 12\,/\,29\,/\,19\\
-SA & 5-fold & 4.6\,/\,2.9\,/\,2.7 & 17.6\,/\,7.8\,/\,11.9 & 18.8\,/\,21.0\,/\,35.9 & 99\,/\,115\,/\,62 & 30.5\,/\,23.2\,/\,22.4 & 1.8\,/\,2.8\,/\,9.2 & 10\,/\,25\,/\,16\\
+S0 & 5-fold & 5.4\,/\,3.2\,/\,1.7 & 17.6\,/\,7.8\,/\,13.3 & 21.0\,/\,23.2\,/\,37.5 & 95\,/\,108\,/\,60 & 38.6\,/\,29.1\,/\,25.8 & 2.0\,/\,3.0\,/\,11.2 & 9\,/\,25\,/\,15\\
+SA & 5-fold & 4.6\,/\,2.9\,/\,2.7 & 17.6\,/\,7.8\,/\,11.9 & 18.8\,/\,21.0\,/\,35.9 & 95\,/\,111\,/\,58 & 30.5\,/\,23.2\,/\,22.4 & 1.8\,/\,2.8\,/\,9.2 & 7\,/\,21\,/\,12\\
 \hline
 \end{tabular}
 \end{table*}
@@ -953,7 +963,7 @@ because urine, bile and fluid-filled bowel have soft-tissue density and the orga
 (Appendix~\ref{sec:s1_supp}, Fig.~\ref{fig:s1_wall}). On MR no intensity window separates them; an automatic two-class split
 of the core follows speckle or the coil's intensity gradient, and a trial MR wall rule explained small true bladder and cervix
 lesions, so it was dropped. Within scope, W explains 3, 1 and 1 true candidates and 174, 179 and 29 false ones (BP, BP+VT,
-VT), and 392 candidates in tumour-free scans: it removes agent outlines of normal hollow-organ contents, and is described as
+VT), and 390 candidates in tumour-free scans: it removes agent outlines of normal hollow-organ contents, and is described as
 such.
 
 \paragraph{Non-generalisable features in pan-cancer imaging.}
@@ -988,6 +998,8 @@ only in models applied to the types they were trained on, which is why stage~1 h
   \item Small intraglandular prostate lesions are missed by S0 (21--37\% of decidable lesions when the prostate is held out).
   \item The version is chosen by the cancer type the user states; a mislabelled or mixed cohort sends seen types to S0 or
   unseen types to SA.
+  \item The tumour-free reference covers two sites (pancreas, prostate; 135 scans), so specificity on tumour-free scans is
+  measured only there.
   \item Other or indeterminate lesions are reported but not characterised.
   \item The stage-2 tail-weight prior has no expert tumours of neural, musculoskeletal, haematolymphoid or diffuse tissues
   (brain, bone, muscle, lymph nodes, fat); tumours hosted there receive the pan-cancer prior. Its MR row is estimated mostly on
@@ -1679,7 +1691,7 @@ log prior of the mixture), and $\nu\in[2,100]$. Without the prior term this is t
 \paragraph{Tail study.} The priors of Eq.~\eqref{eq:nu_prior} and the choice of features and of a shared scale come from a
 study on expert R2Seg data (review only; nothing in it is tuned on outcomes). It covers every usable tumor scan of the spatial
 collections except breast, which has no segmented host organ ($1{,}826$ scans), and up to $50$ tumor-free scans per
-collection ($153$). In each tumor scan, three regions are taken around the largest tumor: its interior; a \emph{ring} of host
+collection from the tumor-free reference of Section~\ref{sec:s1dev} ($70$: pancreas $22$, prostate $48$). In each tumor scan, three regions are taken around the largest tumor: its interior; a \emph{ring} of host
 tissue more than $5$\,mm from every tumor and at least $3$\,mm inside the host, widened until its voxel count matches the
 interior's (at most $35$\,mm); and \emph{far} tissue of the same organ beyond $\max(30\,\mathrm{mm},\text{ring width})$. The host
 is the expert organ label where the collection has one and the TotalSegmentator host otherwise. Statistics are taken in-plane on
@@ -1698,7 +1710,8 @@ pairs. Differences between sites are larger ($\nu$ from about $2$ to $30$); lung
 lower bound, and the MR sites show small differences. (ii)~At coarser scales the difference shrinks or vanishes (Gaussian
 derivative at $4$\,mm, Laplacian at $2$\,mm; Fig.~\ref{fig:stage2_tail_scale}): the contrast lies in fine-scale structure.
 (iii)~The ring is a valid normal reference: far tissue has the same tail weight as the ring (first difference $+0.03$,
-$-0.06$ to $0.08$), and tumor-free organs at matched sample size resemble the rings (Fig.~\ref{fig:stage2_tail_reference}).
+$-0.06$ to $0.08$), and at matched sample size tumor-free prostates match the rings, while tumor-free pancreases, which come from a different
+collection, are lighter-tailed ($\nu$ of the first difference $22$ vs $11$; Fig.~\ref{fig:stage2_tail_reference}).
 (iv)~Scan covariates do not explain the contrast: tumor and ring share the scan and the sample size, and noise, in-plane
 spacing, slice thickness and sample size change the contrast by at most $0.13$ per standard deviation for the first
 difference and the Laplacian. (v)~When a region is modelled as a mixture (components chosen by the lower bound), tumors
@@ -1800,8 +1813,9 @@ discrete Laplacian; G1, LoG: Gaussian derivative and Laplacian of Gaussian at $\
 \IfFileExists{figs/stage2_tail_reference.pdf}{\includegraphics[width=\textwidth]{figs/stage2_tail_reference.pdf}}{\fbox{\parbox{0.9\linewidth}{\centering figs/stage2\_tail\_reference.pdf not found}}}
 \caption{The ring as a normal reference. (a)~Paired difference $\log\nu_{\mathrm{far}}-\log\nu_{\mathrm{ring}}$ between far tissue
 of the same organ ($>30$\,mm from every tumor) and the ring, all sites with equal weight (95\% interval). (b)~$\nu$ of the first
-difference in the ring, far tissue and tumor-free organs of the same collection (median, interquartile range; tumor-free organs
-fitted at the sample size closest to the rings'). Collections without far tissue or tumor-free scans show fewer groups.}
+difference in the ring, far tissue and tumor-free organs of the same site (median, interquartile range; tumor-free organs
+fitted at the sample size closest to the rings'; tumor-free scans exist for pancreas and prostate only). Collections without far
+tissue or tumor-free scans show fewer groups.}
 \label{fig:stage2_tail_reference}
 \end{figure*}
 

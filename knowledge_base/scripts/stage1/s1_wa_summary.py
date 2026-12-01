@@ -17,9 +17,20 @@ OD = os.path.join(Q.L, 'decision_s1', 'wa_round'); TAG = '__' + Q.GRAPH[:-4]
 S0 = 'noproto_nohost_noloc'; SETS = {'SW': 'noloc_w', 'SA': 'noloc_a', 'SWA': 'noloc_wa'}
 
 
+_D = None
+
+
 def oof(name, lomo=False):
+    """1 Dec 2026: aligned to Q.build() rows by (ds, case, mode, cid), not by row position, because build() now drops scans that left
+    the tumour-free reference (the oof files were written before)."""
+    global _D
     f = os.path.join(Q.L, 'decision_s1', 'clf_validate' + TAG, f'oof_{name}{"_lomo" if lomo else ""}.csv')
-    return pd.read_csv(f, low_memory=False).cal if os.path.exists(f) else None
+    if not os.path.exists(f): return None
+    if _D is None: _D = Q.build()[0]
+    o = pd.read_csv(f, low_memory=False); o['case'] = o.case.astype(str); k = ['ds', 'case', 'mode', 'cid']
+    m = _D[k].merge(o[k + ['cal']], on=k, how='left', validate='one_to_one')
+    assert m.cal.notna().all(), 'oof rows missing for some candidates'
+    return pd.Series(m.cal.to_numpy(), index=_D.index)
 
 
 def within(d, sc, sub=None):
