@@ -367,10 +367,12 @@ def main():
     ap.add_argument('--only', default=''); ap.add_argument('--budget', type=float, default=1e9); ap.add_argument('--tag', default='')
     ap.add_argument('--n_tum', type=int, default=4); ap.add_argument('--n_neg', type=int, default=12)
     ap.add_argument('--outdir', default='augment'); ap.add_argument('--design', default='design')
+    ap.add_argument('--jobs', default='', help='1 Dec: job files of ledger/evidence_screen to use instead of jobs.csv,jobs_v2.csv')
     a = ap.parse_args()
     global OUTD, DESIGN
     OUTD = os.path.join(paths.ledger_dir(), 'decision_s1', a.outdir); DESIGN = os.path.join(paths.ledger_dir(), 'graph_v3', a.design + '.csv')
-    J = pd.concat([pd.read_csv(f) for f in JOBS]).drop_duplicates(['ds', 'case']); J['case'] = J.case.astype(str)
+    jf = [os.path.join(paths.ledger_dir(), 'evidence_screen', f) for f in a.jobs.split(',')] if a.jobs else JOBS
+    J = pd.concat([pd.read_csv(f) for f in jf]).drop_duplicates(['ds', 'case']); J['case'] = J.case.astype(str)
     tfj = J.tumour_free.astype(str) == 'True'
     J = J[tfj] if a.stage == 'real_tf' else J[~tfj]                 # tumour-free scans: real_tf only (evaluation features)
     if a.only: J = J[(J.ds + '/' + J.case).isin(a.only.split(','))]

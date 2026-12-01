@@ -45,9 +45,11 @@ def auc(y, s):
     r = rankdata(s); return float((r[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0))
 
 
-def build():
-    d = pd.read_csv(os.path.join(L, 'graph_v3', GRAPH), low_memory=False); d = d[d.note.isna() | (d.note == '')].copy()
-    f = pd.concat([pd.read_csv(os.path.join(L, 'decision_s1', 'augment_e2j', x), low_memory=False) for x in ('real.csv', 'real_tf.csv')])
+def build(graph=None, aug='augment_e2j'):
+    """graph: step-4g csv (default GRAPH); aug: augmentation folder with real.csv / real_tf.csv (1 Dec: both overridable for extra samples)"""
+    d = pd.read_csv(os.path.join(L, 'graph_v3', graph or GRAPH), low_memory=False); d = d[d.note.isna() | (d.note == '')].copy()
+    f = pd.concat([pd.read_csv(os.path.join(L, 'decision_s1', aug, x), low_memory=False) for x in ('real.csv', 'real_tf.csv')
+                   if os.path.exists(os.path.join(L, 'decision_s1', aug, x))])
     f = f[f.note.isna() | (f.note == '')]
     e = pd.read_csv(os.path.join(L, 'decision_s1', 'elong_lr_e2j', 'candidates.csv'), low_memory=False)
     for x in (d, f, e): x['case'] = x.case.astype(str); x['cid'] = x.cid.astype(int)

@@ -129,11 +129,12 @@ patient sex.}
 Anatomy layer & Organ nodes from the organ agents, checked against the knowledge base: core, territory, contested regions
 (with the knowledge-base relation of the two organs), usability. No tumor mask enters.\\
 Candidate layer & Candidate nodes (components of an agent's tumor mask) and their edges to organ nodes: dominant region,
-host organ, normal-structure explanations (vessel, hollow-organ wall, organ rim), contact with a bordering organ, geometry,
-fragment group.\\
+host organ, normal-structure explanations (vessel, hollow-organ content, organ rim), contact with a bordering organ, geometry,
+fragment group; for version SA, appearance relative to the host.\\
 \hline
-Decision & A classifier scores each candidate from 15 features of the two layers (Table~\ref{tab:s1_features}); fragment
-groups are accepted, left uncertain or rejected against a threshold the user chooses for the cohort.\\
+Decision & A classifier scores each candidate from 15 features of the two layers (version S0) or 27 (version SA, with
+appearance; Table~\ref{tab:s1_features}); fragment groups are accepted, left uncertain or rejected against a threshold the user
+chooses for the cohort.\\
 \hline
 \end{tabular}
 \end{table}
@@ -186,7 +187,10 @@ territory.
 \paragraph{Normal-structure explanations.} Three normal structures that agents often outline are tested
 (Table~\ref{tab:s1_explain}). Each requires that at least half of the candidate lies in the structure and that the candidate
 is no thicker than the same structure elsewhere in the \emph{same} scan. These protective clauses are relative to the scan,
-so a tumor that thickens a vessel or a bowel wall is not explained away. A candidate is \emph{explained} if one holds.
+so a tumor that thickens a vessel or a bowel wall is not explained away. A candidate is \emph{explained} if one holds. Rule W
+is a content rule, not a wall test: at clinical resolution organ masks do not separate the wall of a hollow organ from its
+contents, and on CT most of the core of a bladder or gallbladder has soft-tissue density (Section~\ref{sec:s1dev}). W therefore
+removes agent outlines of normal hollow-organ content. MR has no intensity window for either, so W is applied to CT only.
 
 \begin{table}[t]
 \centering\small
@@ -200,8 +204,8 @@ Structure & Region & Protective clause\\
 \hline
 V: vessel & vessel cores; supply, drainage and vessel--vessel contested regions & thickness $\le$ 90th percentile of the same
 vessel's thickness outside the candidate's box $\pm10$\,mm\\
-W: hollow-organ wall (CT) & core of one hollow organ & soft-tissue thickness $\le$ 90th percentile of the same organ's wall
-outside the box $\pm10$\,mm\\
+W: hollow-organ content (CT only) & core of one hollow organ & soft-tissue ($-20$ to $150$\,HU) thickness $\le$ 90th
+percentile of the same organ's soft tissue outside the box $\pm10$\,mm\\
 R: organ rim & near an organ boundary; adjacent or vessel--organ contested regions & thickness $\le2\times$ largest spacing
 and protrusion $\le$ largest spacing; not for hollow hosts\\
 \hline
@@ -216,7 +220,7 @@ knowledge base relates.
 
 \paragraph{Graph reasoning: the decision.}
 A gradient-boosted classifier gives each candidate a probability $p_c$ of being a tumor from 15 features of the graph
-(Table~\ref{tab:s1_features}). It is trained on agent candidates of public expert-annotated scans, whose truth comes from
+(Table~\ref{tab:s1_features}; version S0) or from these and 12 appearance features (version SA, below). It is trained on agent candidates of public expert-annotated scans, whose truth comes from
 the expert labels; the cancer sites count equally. The feature set is chosen to generalise across cancer types and
 agents (Section~\ref{sec:s1dev}): it contains no acquisition parameter (these identify the dataset, a shortcut), no cancer
 type, no agent identity and no categorical organ label (a category carries the share of tumors it had in the training sites,
@@ -243,13 +247,14 @@ are missed. $t_{\mathrm{scr}}$ is the $(1-\alpha)$-quantile of the scores of fal
 The user chooses the mode for the cohort: detection for cancer cohorts, where a tumor is expected, and screening for
 screening cohorts, where most scans are tumor-free. The choice acts as the prior. Non-measurable candidates and candidates
 outside every organ are never accepted. They are left uncertain unless their group is rejected, and are reported. The
-cancer type is not used by stage~1: it only prompts the tumor agents and the organ plan
-(Section~\ref{sec:agents}). [TBD: interface to stage~2 for the new stage~1, i.e.\ candidate extents from the members of
+cancer type never enters stage~1 as a feature: it prompts the tumor agents and the organ plan
+(Section~\ref{sec:agents}) and selects the version (below). [TBD: interface to stage~2 for the new stage~1, i.e.\ candidate extents from the members of
 each accepted or uncertain group.]
 
 \begin{table}[t]
 \centering\small
-\caption{The 15 features of the stage-1 classifier. All are measured in millimetres or as shares, never in voxels.}
+\caption{Features of the stage-1 classifier: 15 in version S0; version SA adds the 12 appearance features. All are measured in
+millimetres, as shares or as unitless contrasts, never in voxels or raw intensities.}
 \label{tab:s1_features}
 \setlength{\tabcolsep}{4pt}
 \begin{tabular}{lp{0.68\linewidth}}
@@ -260,8 +265,40 @@ Graph (5) & share of the dominant region; vessel explanation V; rim explanation 
 organ\\
 Fragment group (3) & number of members, total volume (log), largest longest diameter\\
 \hline
+Appearance (12; SA only) & against the host ring (Eq.~\eqref{eq:s1_app}): $\Delta_{\mathrm{loc}}$ of I; $\Delta_{\log s}$ of I, D1, LoG;
+$\Delta_{\log\nu}$ of I, D1, LoG; $\log\nu$ of the ring for I and D1; shell against ring: $\Delta_{\mathrm{loc}}$ and $\Delta_{\log s}$ of I;
+inner part against rim of the candidate: $\Delta_{\mathrm{loc}}$ of I\\
+\hline
 \end{tabular}
 \end{table}
+
+\paragraph{Appearance relative to the host (version SA).}
+Absolute intensities differ between scanners, protocols and modalities, so appearance is measured only against the normal
+tissue of the candidate's host in the same scan. The \emph{ring} is the part of the host core more than 5\,mm from every
+candidate of the same agent setting and at least 3\,mm inside the organ, taken nearest first until it has as many voxels as
+the candidate (at least 50, within 35\,mm). Candidates of the other settings are not excluded, so the three settings see the
+same image, and expert labels are never used. The \emph{shell} is the host territory 0--5\,mm outside the candidate. Three
+in-plane images are read: intensity I, gradient magnitude D1 (forward differences) and the Laplacian of Gaussian LoG
+($\sigma=1$\,mm), inside the candidate with a clearance from its boundary of 0, one voxel and 2\,mm. For a region $r$, $m_r$ and
+$s_r$ are the median and median absolute deviation at native resolution, and $\nu_r$ the degrees of freedom of a Student-$t$
+fitted on a 3\,mm grid with the stage-2 estimator (Section~\ref{sec:stage2}; at least 50 points, $\nu\in[2,100]$). The
+contrasts of a region $r$ against the ring are
+\begin{equation}
+\label{eq:s1_app}
+\Delta_{\mathrm{loc}}=\frac{m_r-m_{\mathrm{ring}}}{s_{\mathrm{ring}}},\qquad
+\Delta_{\log s}=\log\frac{s_r}{s_{\mathrm{ring}}},\qquad
+\Delta_{\log\nu}=\log\frac{\nu_r}{\nu_{\mathrm{ring}}},
+\end{equation}
+with $r$ the candidate unless stated otherwise (Table~\ref{tab:s1_features}). All 12 are unitless. A contrast that cannot be
+computed (too few voxels, mostly for small candidates, or no host core) is left missing, which the classifier handles
+natively. The ring statistics are passed to stage~2.
+
+\paragraph{Two versions.}
+Appearance identifies the cancer type and helps only for cancer types seen in training (Section~\ref{sec:s1dev}). Stage~1
+therefore has two versions with the same graph and the same decision rule: \emph{S0} (15 features) for cancer types outside the
+training sites, and \emph{SA} (S0 and appearance, 27 features) for the nine training sites. The cancer type the user states
+for the cohort selects the version and is never a feature. The thresholds of each version are set on out-of-fold scores of
+the scheme that matches its use: leaving one site out for S0, and 5-fold cross-validation by scan for SA.
 
 Figures~\ref{fig:s1_example_build} and~\ref{fig:s1_example_decide} follow both steps on one public scan, a pancreatic
 cancer CT with ten BiomedParse candidates; a pelvic MR example with the unresolved pelvic node is given in
@@ -607,6 +644,17 @@ annotates the primary tumour only, so candidates are scored within the primary o
 12{,}018 candidate rows over the three settings; the classifier is trained on the 5{,}195 in-scope true or false rows of
 the tumour scans (1{,}747 true).
 
+\paragraph{What the classifier learns from.}
+The training sample is shaped by what R2Seg annotates; we report its biases rather than correct them. Of the 9{,}939
+candidates in tumour scans, 53\% fall within the scored scope (primary organ plus 10\,mm). The share left out differs by site:
+72\% in the pancreas, 70\% in the kidney, about half in the bladder, colon and liver, 42\% in the lung, 15\% in the prostate,
+and none in the breast and cervix, whose scans lie wholly in scope. Most candidates left out lie in the small bowel (868),
+colon (752), stomach (453) and liver (288), so the classifier has seen few negatives in these organs outside their own sites.
+The true class contains annotated primaries only, and scans from FLARE-derived collections may hold unannotated lesions that
+then count as false. Fragmentation is uneven: a scan has a median of one true candidate per agent setting but up to 62. The
+settings are not equally represented (2{,}175 BP, 2{,}218 BP+VT and 802 VT training rows). Finally, both agents were trained on
+data that include R2Seg collections, so their outlines here are in-distribution for them.
+
 \begin{table}[t]
 \centering\small
 \caption{Samples drawn from R2Seg (one image per patient, 20 tumour scans per site, patients disjoint).}
@@ -635,13 +683,16 @@ slices, longest in-plane diameter and RECIST~1.1 measurability, i.e.\ a longest 
 $\max(10\,\text{mm}, 2\times\text{slice spacing})$), its place in the graph (the share of its dominant region; whether a
 vessel~V or the rim of a solid organ~R explains it; whether it is enclosed by or in contact with a neighbouring organ), and
 its fragment group (candidates within $\max(5\,\text{mm}, \text{largest spacing})$ that share a host: number, total
-volume and largest diameter). These 15 features form the adopted classifier.
+volume and largest diameter). These 15 features form version S0. Version SA adds 12 appearance features relative to the host (Methodology).
 
-\paragraph{Two tasks, two validation schemes.}
-We use the features for two different tasks. \emph{Site probe}: predicting the cancer site from a candidate's features
+\paragraph{Three uses, two validation schemes.}
+We use the features in three ways. \emph{Site probe}: predicting the cancer site from a candidate's features
 measures what the features know about anatomy and acquisition; all sites must be seen in training, so it is evaluated by
-5-fold cross-validation by scan. \emph{True/false discrimination} is the real task and must generalise to cancer types not
-seen in training, so it is evaluated by leaving one site out (LOSO). The validation is nested: the outer loop holds out
+5-fold cross-validation by scan. \emph{True/false discrimination across cancer types} is the main task and must generalise to
+cancer types not seen in training, so it is evaluated by leaving one site out (LOSO). LOSO is the strictest test R2Seg allows,
+but it is not a strict out-of-distribution test, because the agents were trained on data that include R2Seg; that test needs
+external data. \emph{True/false discrimination for seen cancer types} (version SA) is evaluated by 5-fold cross-validation by
+scan, nested in the same way. The validation is nested: the outer loop holds out
 one site; an inner LOSO over the remaining eight sites gives honest scores for choosing the thresholds (and, in the AUC analyses,
 for isotonic calibration), so the held-out site never influences the model, its calibration or its thresholds. To test generalisation
 across agents, we also leave the tested agent setting out of training (LOSO+LOMO). The model is gradient-boosted trees
@@ -654,12 +705,18 @@ Figure~\ref{fig:s1_probe} shows the site probe by feature group. The acquisition
 CT or MR, slices spanned, extent across slices and thickness in voxels) identifies the site almost perfectly
 (macro AUC 0.95; 0.97 on true tumours only). This is a shortcut: breast, prostate, cervix and bladder are imaged with MR
 and each collection has its own protocol, so these features identify the collection, not the candidate. We therefore exclude
-the protocol-only features (largest spacing, CT or MR, slices spanned, thickness in voxels, and the wall explanation W,
-which is defined on CT only) from the classifier; physical measurements in millimetres are kept and recommend that pan-cancer studies do not use acquisition parameters as features. The anatomy
+the protocol-only features (largest spacing, CT or MR, slices spanned, thickness in voxels, and the hollow-organ content rule
+W, which is defined on CT only) from the classifier; physical measurements in millimetres are kept and recommend that pan-cancer studies do not use acquisition parameters as features. The anatomy
 layer and the graph, in contrast, carry genuine location information: location and graph features alone reach 0.87, and
 geometry 0.79. Most of the location signal comes from the organ category of the host; without it (and without W) the
 location features fall to 0.71. In earlier work with radiomics features (PyRadiomics) only, site prediction was poor;
-the graph built by the anatomy layer is what makes the location of a candidate legible.
+the graph built by the anatomy layer is what makes the location of a candidate legible. Appearance relative to the host,
+although unitless and measured against the host's own tissue in the same scan, also identifies the site (0.91; 0.96 on true
+tumours). Within R2Seg, however, each site comes from one or two collections with their own protocols, so site, dataset and
+protocol cannot be separated. The lung shows this: its two collections share a cancer type, yet every feature block
+identifies the collection, the protocol perfectly and geometry (AUC 0.92) better than appearance (0.88;
+Appendix~\ref{sec:s1_supp}, Table~\ref{tab:s1_lung}). A feature that predicts the site may therefore be learning the anatomy,
+the tumour, the collection or the protocol.
 
 \begin{figure}[t]
 \centering
@@ -667,7 +724,7 @@ the graph built by the anatomy layer is what makes the location of a candidate l
 \caption{Site probe: how well each feature group predicts the cancer site of a candidate (nine sites; 5-fold
 cross-validation by scan; dark: all 5{,}195 candidates, light: the 1{,}747 true tumours). Acquisition features are a
 shortcut and are excluded from the classifier; location and graph features from the anatomy layer carry the anatomical
-signal.}
+signal. The 12 appearance features of version SA (bottom) also identify the site.}
 \label{fig:s1_probe}
 \end{figure}
 
@@ -678,8 +735,10 @@ discrimination (within-site AUC 0.87/0.91/0.85 $\to$ 0.86/0.90/0.84 for BP/BP+VT
 be recovered from voxel counts and spacing): size is real evidence. Two further removals were driven by
 failure analysis (next paragraph): the organ category of the host, and the remaining discrete location categories
 (dominant region and member class). Neither changes the within-site AUC, they lower the site probe to 0.89 and 0.87, and both
-leave the ranking unchanged when the tested agent setting is also left out of training. The adopted model therefore has 15
-continuous or binary features and no categorical location.
+leave the ranking unchanged when the tested agent setting is also left out of training. The adopted model (S0) therefore has
+15 continuous or binary features and no categorical location. Turning the explanations into continuous quantities (the
+thickness ratio of V, and the protrusion and rim share of R) did not help: the gains over S0 were $+0.003$, $+0.001$ and
+$+0.006$ with 95\% intervals including zero, and the site probe rose to 0.90.
 
 \begin{table*}[t]
 \centering\small
@@ -698,9 +757,11 @@ All & 45 & 0.99 & 0.87\,/\,0.91\,/\,0.85 & -- & 0.13\,/\,0.15\,/\,0.12 & --\\
 No acquisition, no size & 34 & 0.90 & 0.82\,/\,0.84\,/\,0.78 & -- & 0.07\,/\,0.08\,/\,0.04 & --\\
 No protocol & 40 & 0.94 & 0.86\,/\,0.90\,/\,0.84 & -- & 0.12\,/\,0.14\,/\,0.11 & 6.8\,/\,3.6\,/\,1.5\\
 \quad and no host category & 26 & 0.89 & 0.87\,/\,0.90\,/\,0.84 & 0.87\,/\,0.90\,/\,0.83 & 0.12\,/\,0.14\,/\,0.11 & 7.0\,/\,4.4\,/\,3.0\\
-\quad and no discrete location$^{\ast}$ & \textbf{15} & \textbf{0.87} & \textbf{0.87\,/\,0.90\,/\,0.84} & \textbf{0.87\,/\,0.90\,/\,0.83} & \textbf{0.12\,/\,0.14\,/\,0.11} & \textbf{6.0\,/\,4.0\,/\,2.5}\\
+\quad and no discrete location (S0)$^{\ast}$ & \textbf{15} & \textbf{0.87} & \textbf{0.87\,/\,0.90\,/\,0.84} & \textbf{0.87\,/\,0.90\,/\,0.83} & \textbf{0.12\,/\,0.14\,/\,0.11} & \textbf{6.0\,/\,4.0\,/\,2.5}\\
+\quad\quad plus appearance (SA)$^{\dagger}$ & 27 & 0.96 & 0.86\,/\,0.89\,/\,0.81 & 0.87\,/\,0.88\,/\,0.82 & 0.11\,/\,0.13\,/\,0.08 & 4.8\,/\,2.9\,/\,2.1\\
 \hline
-\multicolumn{7}{l}{$^{\ast}$ Adopted.}
+\multicolumn{7}{l}{$^{\ast}$ Adopted for cancer types outside the training sites.}\\
+\multicolumn{7}{l}{$^{\dagger}$ Version for seen cancer types (Fig.~\ref{fig:s1_versions}).}
 \end{tabular}
 \end{table*}
 
@@ -716,6 +777,29 @@ the agent setting out of training changes the per-site AUC by at most 0.06, in e
 filled: classifier trained without the site; open: also trained without the agent setting. VT outlines almost no false
 candidates in pancreas and bladder, so their AUC is not defined.}
 \label{fig:s1_auc}
+\end{figure*}
+
+\paragraph{Appearance: a second version for seen cancer types.}
+Image appearance was tested last, as version SA. Under LOSO it lowers the within-site AUC in every agent setting, significantly under BP+VT and VT
+(Fig.~\ref{fig:s1_versions}a; gain over S0 $-0.010$ [$-0.028$, $0.014$], $-0.014$ [$-0.028$, $-0.003$] and $-0.035$
+[$-0.063$, $-0.008$] for BP, BP+VT and VT), most in the held-out prostate ($-0.07$ to $-0.10$) and for candidates below
+1.35\,ml ($-0.09$), and it raises the site probe from 0.87 to 0.96. On seen cancer types (5-fold by scan) the same features
+raise the within-site AUC from 0.876, 0.903 and 0.852 to 0.886, 0.913 and 0.851 (gain $+0.011$ [$-0.003$, $0.025$], $+0.010$
+[$-0.002$, $0.022$] and $+0.003$ [$-0.030$, $0.037$]), most in the bladder, the liver and, under BP, the prostate
+(Fig.~\ref{fig:s1_versions}b); the cervix under VT is the exception (0.98 to 0.89). Neither result met its pre-registered
+adoption rule (a gain interval above zero in two of three settings). Appearance is site-specific evidence: it helps where the
+model has seen the site and hurts where it has not, as expected if cancer types differ in appearance. We therefore keep two
+versions, S0 for cancer types outside the training sites and SA for the seen types, and carry both into external validation,
+since the design set cannot decide between them.
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_versions.pdf}{\includegraphics[width=\linewidth]{figs/s1_versions.pdf}}{\fbox{figs/s1\_versions.pdf not found}}
+\caption{Version SA (S0 with appearance relative to the host) against S0. (a)~Gain in the mean within-site AUC
+(median and 95\% interval over 300 scan bootstraps) when the site is held out (red; unseen cancer types) and under 5-fold
+cross-validation by scan (blue; seen cancer types). (b)~The gain in each site ($\times100$; blue: SA better, red: SA worse);
+-- not defined (VT outlines almost no false candidates in pancreas and bladder).}
+\label{fig:s1_versions}
 \end{figure*}
 
 \paragraph{Why categorical location was removed: borrowed priors.}
@@ -760,28 +844,67 @@ thresholds chosen without the held-out site are stable (detection 0.04--0.11, sc
 lie mostly outside the decision: of the 869 expert lesions, 179--284 are never outlined by the agent and 74--115 more are
 too small to measure under RECIST.
 
-\begin{table}[t]
+Table~\ref{tab:s1_decision} also gives version SA and the 5-fold scheme. On seen cancer types, SA lowers the screening miss
+by 3--8 points (to 30.5\%, 23.2\% and 22.4\%) and flags fewer tumour-free scans (10, 25 and 16), and its detection miss stays
+within one point of S0 except under VT (2.7\% vs 1.7\%, 13 vs 8 of 473 decidable lesions), where it exceeded the
+pre-registered limit by one lesion. When the site is held out, SA also misses fewer lesions, but in detection mode it flags
+more tumour-free scans (123, 133 and 65 vs 98, 108 and 48).
+
+Figures~\ref{fig:s1_sweep_loso} and~\ref{fig:s1_sweep_scan} follow the operating point between the two thresholds,
+comparing S0 and SA within each validation scheme. Within each held-out fold the acceptance threshold is moved from
+$t_{\mathrm{det}}$ to $t_{\mathrm{scr}}$ in equal steps, using the stored out-of-fold scores without refitting, so the nesting is
+kept; the end points reproduce Table~\ref{tab:s1_decision}. The trade-off is not linear. For S0 with the site held out, the
+first quarter of the way halves the tumour-free scans flagged with BP (98 to 52) and lowers the false groups accepted from
+22\% to 13\%, while the lesion miss rises from 6\% to 17\%; the last quarter removes fewer false groups (6\% to 3\%) but raises
+the miss from 31\% to 43\%. With the site held out, SA accepts fewer false groups than S0 at the same point of the path (at a
+quarter: 10\%, 11\% and 24\% vs 13\%, 14\% and 28\% for BP, BP+VT and VT) but misses as many or more lesions (18\%, 12\% and
+12\% vs 17\%, 10\% and 7\%). On seen cancer types (5-fold by scan) both curves are flatter than with the site held out, and SA
+is better on both errors under BP and BP+VT (at a quarter: miss 8.0\% and 5.7\% vs 10.4\% and 8.2\%; false groups 8\% and 9\%
+vs 11\% and 14\%); under VT it accepts fewer false groups (22\% vs 32\%) but misses more lesions (4.9\% vs 3.2\%). Most of the
+gain in stability thus comes from having seen the cancer type, with a further gain from appearance when it has been seen. The
+prostate is the worst site along most of every curve. We keep the two pre-specified operating points; the curves show what
+an intermediate threshold would cost.
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_threshold_sweep_loso.pdf}{\includegraphics[width=\linewidth]{figs/s1_threshold_sweep_loso.pdf}}{\fbox{figs/s1\_threshold\_sweep\_loso.pdf not found}}
+\caption{From the detection to the screening threshold, cancer type held out (nested leave-one-site-out). In each held-out
+fold the acceptance threshold moves from $t_{\mathrm{det}}$ ($\lambda=0$) to $\max(t_{\mathrm{det}},t_{\mathrm{scr}})$
+($\lambda=1$); groups below $t_{\mathrm{det}}$ stay rejected. Solid: S0; dashed: SA; dots: the operating points of
+Table~\ref{tab:s1_decision}. (a)~Decidable expert lesions not accepted. (b)~False groups accepted in tumour scans.
+(c)~Tumour-free scans with at least one accepted group.}
+\label{fig:s1_sweep_loso}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_threshold_sweep_scan.pdf}{\includegraphics[width=\linewidth]{figs/s1_threshold_sweep_scan.pdf}}{\fbox{figs/s1\_threshold\_sweep\_scan.pdf not found}}
+\caption{As Fig.~\ref{fig:s1_sweep_loso}, with every cancer type seen in training (nested 5-fold cross-validation by scan).}
+\label{fig:s1_sweep_scan}
+\end{figure*}
+
+\begin{table*}[t]
 \centering\small
-\caption{Decision with the two thresholds (adopted classifier; nested leave-one-site-out; 869 expert lesions in 340
-tumour scans and 139 tumour-free scans). Miss: decidable expert lesions not accepted. False acc.: false groups accepted in
-tumour scans. TF scans: tumour-free scans with at least one accepted group.}
+\caption{Decision with the two thresholds for both versions and both validation schemes (869 expert lesions in 340 tumour
+scans; 139 tumour-free scans). LOSO: nested leave-one-site-out (unseen cancer types); 5-fold: nested 5-fold cross-validation by
+scan (seen cancer types). Miss: decidable expert lesions not accepted. Worst: the highest miss of any held-out site (the
+prostate for S0, LOSO). False acc.: false groups accepted in tumour scans. TF scans: tumour-free scans with at least one
+accepted group. Values are BP\,/\,BP+VT\,/\,VT.}
 \label{tab:s1_decision}
-\setlength{\tabcolsep}{3pt}\footnotesize
-\begin{tabular}{llrrrr}
+\setlength{\tabcolsep}{2pt}\footnotesize
+\begin{tabular}{llccccccc}
 \hline
-Setting & Agent & \shortstack{Miss\\(\%)} & \shortstack{Worst\\site (\%)} & \shortstack{False\\acc. (\%)} & \shortstack{TF scans\\(/139)}\\
+ & & \multicolumn{4}{c}{Detection threshold} & \multicolumn{3}{c}{Screening threshold}\\
+Version & Scheme & Miss (\%) & Worst (\%) & False acc. (\%) & TF scans & Miss (\%) & False acc. (\%) & TF scans\\
 \hline
-Detection & BP & 6.0 & 25.9 & 22.2 & 98\\
- & BP+VT & 4.0 & 20.6 & 23.5 & 108\\
- & VT & 2.5 & 36.7 & 36.7 & 48\\
+S0 & LOSO & 6.0\,/\,4.0\,/\,2.5 & 25.9\,/\,20.6\,/\,36.7 & 22.2\,/\,23.5\,/\,36.7 & 98\,/\,108\,/\,48 & 43.4\,/\,33.3\,/\,29.2 & 2.8\,/\,3.9\,/\,12.7 & 12\,/\,25\,/\,18\\
+SA & LOSO & 4.8\,/\,2.9\,/\,2.1 & 17.6\,/\,13.3\,/\,16.7 & 27.0\,/\,28.2\,/\,37.5 & 123\,/\,133\,/\,65 & 36.7\,/\,29.3\,/\,29.2 & 3.7\,/\,4.7\,/\,13.5 & 14\,/\,22\,/\,12\\
 \hline
-Screening & BP & 43.4 & 70.4 & 2.8 & 12\\
- & BP+VT & 33.3 & 79.4 & 3.9 & 25\\
- & VT & 29.2 & 83.3 & 12.7 & 18\\
+S0 & 5-fold & 5.4\,/\,3.2\,/\,1.7 & 17.6\,/\,7.8\,/\,13.3 & 21.0\,/\,23.2\,/\,37.5 & 98\,/\,112\,/\,64 & 38.6\,/\,29.1\,/\,25.8 & 2.0\,/\,3.0\,/\,11.2 & 12\,/\,29\,/\,19\\
+SA & 5-fold & 4.6\,/\,2.9\,/\,2.7 & 17.6\,/\,7.8\,/\,11.9 & 18.8\,/\,21.0\,/\,35.9 & 99\,/\,115\,/\,62 & 30.5\,/\,23.2\,/\,22.4 & 1.8\,/\,2.8\,/\,9.2 & 10\,/\,25\,/\,16\\
 \hline
-\multicolumn{6}{l}{\footnotesize The worst site is the prostate in every row.}
 \end{tabular}
-\end{table}
+\end{table*}
 
 \begin{figure*}[t]
 \centering
@@ -799,8 +922,10 @@ ones). Table~\ref{tab:s1_prostate} compares their true candidates with the false
 tumours resemble the false candidates in size, thickness and location (all inside the gland), and they score as low (median
 0.06 vs 0.05); the agents also outline them only partly (Dice 0.48). Shape, size and organ-level location cannot separate
 a small intraglandular tumour from the agents' false blobs in a normal gland. Clinically this separation relies on image
-appearance (T2 signal, diffusion), which is the very information the agents already use to segment; stage~1 deliberately
-does not re-use it. We report the prostate as a known limitation of geometric and graph evidence.
+appearance (T2 signal, diffusion), which is the very information the agents already use to segment; S0 deliberately
+does not re-use it. Appearance relative to the gland (SA) helps once prostate tumours are seen in training (within-prostate AUC
+under BP 0.879 to 0.920, 5-fold by scan) but not when the prostate is held out (0.81 to 0.74): it does not transfer from other
+sites. We report the prostate as a known limitation of geometric and graph evidence for unseen cancer types.
 
 \begin{table}[t]
 \centering\small
@@ -821,6 +946,27 @@ In gland / node core & 100\% & 95\% & 75\%\\
 \hline
 \end{tabular}
 \end{table}
+\paragraph{The hollow-organ rule is not a wall test.}
+On CT, rule W explains a candidate made of soft tissue ($-20$ to $150$\,HU) in the core of a hollow organ. We checked whether
+this tissue is the organ wall. It is not: 73--95\% of the core of the bladder and 97\% of the gallbladder fall in the window,
+because urine, bile and fluid-filled bowel have soft-tissue density and the organ masks do not separate wall from contents
+(Appendix~\ref{sec:s1_supp}, Fig.~\ref{fig:s1_wall}). On MR no intensity window separates them; an automatic two-class split
+of the core follows speckle or the coil's intensity gradient, and a trial MR wall rule explained small true bladder and cervix
+lesions, so it was dropped. Within scope, W explains 3, 1 and 1 true candidates and 174, 179 and 29 false ones (BP, BP+VT,
+VT), and 392 candidates in tumour-free scans: it removes agent outlines of normal hollow-organ contents, and is described as
+such.
+
+\paragraph{Non-generalisable features in pan-cancer imaging.}
+Development on R2Seg met four kinds of feature that look informative but do not carry over to an unseen cancer type.
+Acquisition parameters identify the collection (site probe 0.95). Categorical location carries the share of tumours a category
+had in the training sites, a borrowed prior (Fig.~\ref{fig:s1_borrowed}). Appearance relative to the host, though unitless and
+normalised within the scan, identifies the cancer type (0.91) and helps only for seen types (Fig.~\ref{fig:s1_versions}).
+And within R2Seg, site, dataset and protocol coincide, so that even geometry identifies the lung collection. Appearance is
+the clearest case, and it reflects real heterogeneity: cancer types differ in how they look, just as pathology images
+predict the cancer type and even the primary site of a metastasis \cite{lu2021toad}. A feature that predicts the cancer type
+cannot be expected to transfer to a type it has not seen. Studies that pool or fuse data across cancer types should therefore
+probe every feature for cancer-type identity, evaluate leaving one cancer type out, and keep cancer-type-predictive features
+only in models applied to the types they were trained on, which is why stage~1 has two versions.
 % ===================== end of stage-1 development =====================
 
 
@@ -829,25 +975,20 @@ In gland / node core & 100\% & 95\% & 75\%\\
   \item Image quality control relies on what the anatomy agents can segment; a scan whose organs fail for reasons other than quality (unusual anatomy, post-surgical change outside the primary, or a dedicated protocol with little anatomy in view) may be graded degraded.
   \item There is no voxel-level ground truth, so accuracy is assessed through stage-free yardsticks, expert data and
   blind ratings of candidates.
-  \item In stage~1, image evidence decides existence and chooses among the agents' outlines; boundaries are redrawn only in
-  stage~2. A tumour that no agent proposes is not localized, and stage~2's prior far beyond the agents' outlines is learned
-  only from scans with several tumours.
-  \item Agent agreement cannot be calibrated on expert data, because the agents are not run there; it enters as ordinal
-  support levels, and existence is tested rather than given a posterior probability.
-  \item On expert data the existence test rules out far more often than it confirms: few outcomes confirm a tumour of
-  $3$\,ml or more, so acceptance of larger candidates rests mainly on agent agreement.
-  \item The site of a tumour often cannot be decided from the image; the host is reported as a credible set, and the image
-  does not re-rank hosts.
-  \item The extent is chosen by a prior learned on expert data, not by image evidence, which did not improve the choice
-  of extent on held-out expert data.
-  \item Invasion is represented only between the primary organ and its local-invasion organs in $K$; the host testbed
-  contains intraparenchymal expert tumours only.
-  \item The expert three-slice cores of the existence tables are cut on the common $\sim5$\,mm grid; agent cores of three
-  native slices are thinner, and on the testbed such cores were ruled out in $21\%$ of cases at $\alpha=0.05$ [to be
-  resolved by rebuilding these items at native resolution].
+  \item Stage~1 decides only what an agent outlines: of the 869 expert lesions of the design set, 179--284 are never
+  outlined and 74--115 more are too small to measure under RECIST~1.1; these are reported, not decided.
+  \item Stage~1 is trained on the primary tumours R2Seg annotates, within the primary organ plus 10\,mm. Candidates in other
+  organs (small bowel, stomach, colon outside colon cancer) are rarely seen as negatives, unannotated lesions count as false,
+  and metastases are not part of training.
+  \item The agents were trained on data that include R2Seg, so leaving one site out is not a strict out-of-distribution test;
+  both versions are validated on external data.
+  \item Within R2Seg, site, dataset and protocol coincide; a site-specific feature cannot be attributed to anatomy, tumour
+  biology or acquisition.
+  \item Rule W tests hollow-organ contents on CT, not the wall; MR has no W.
+  \item Small intraglandular prostate lesions are missed by S0 (21--37\% of decidable lesions when the prostate is held out).
+  \item The version is chosen by the cancer type the user states; a mislabelled or mixed cohort sends seen types to S0 or
+  unseen types to SA.
   \item Other or indeterminate lesions are reported but not characterised.
-  \item Many agent false positives remain uncertain rather than organ-like: normal sub-structures that resemble tumour
-  (intra-organ vessels, renal sinus, bowel loops) are the main confounder, and iso-intense candidates have no context test.
   \item The stage-2 tail-weight prior has no expert tumours of neural, musculoskeletal, haematolymphoid or diffuse tissues
   (brain, bone, muscle, lymph nodes, fat); tumours hosted there receive the pan-cancer prior. Its MR row is estimated mostly on
   T2-weighted scans.
@@ -1005,6 +1146,47 @@ urinary bladder held out of training). In detection mode c2, c3 and c12 are acce
 mode all three are uncertain.}
 \label{fig:s1_pelvis_decide}
 \end{figure*}
+
+\section{Stage-1 development: supplementary results}
+\label{sec:s1_supp}
+
+\paragraph{Site, dataset and protocol in the lung.}
+The lung is the one R2Seg site with two collections of the same cancer type (MSD lung and NSCLC-Radiomics). If the site probe
+reflected anatomy or tumour biology only, it should not separate them. We probed the collection (binary AUC, 5-fold
+cross-validation by scan) with 20 extra MSD lung scans, processed for this probe only and outside every development or
+held-back sample (Table~\ref{tab:s1_lung}). Every feature block identifies the collection, the protocol perfectly; on false
+candidates geometry does so better than appearance. With only the 4 MSD scans of the design set, appearance seemed to separate
+mainly the true tumours; this did not replicate.
+
+\begin{table}[h]
+\centering\small
+\caption{Predicting the lung collection (MSD vs NSCLC-Radiomics) from candidate features (binary AUC, 5-fold by scan; 24 vs 36
+scans; 942 candidates, 258 true).}
+\label{tab:s1_lung}
+\setlength{\tabcolsep}{4pt}\footnotesize
+\begin{tabular}{lccccc}
+\hline
+Candidates & Protocol & Geometry & S0 & Appearance & SA\\
+\hline
+All & 1.00 & 0.92 & 0.93 & 0.88 & 0.94\\
+True & 1.00 & 0.68 & 0.72 & 0.90 & 0.84\\
+False & 1.00 & 0.97 & 0.97 & 0.86 & 0.97\\
+\hline
+\end{tabular}
+\end{table}
+
+\paragraph{What the hollow-organ rule measures.}
+Figure~\ref{fig:s1_wall} shows the tissue that rule W reads as soft tissue on CT, and the result of an automatic two-class
+(Otsu) split of the organ core on MR.
+
+\begin{figure}[h]
+\centering
+\IfFileExists{figs/s1_wall_check.pdf}{\includegraphics[width=\linewidth]{figs/s1_wall_check.pdf}}{\fbox{figs/s1\_wall\_check.pdf not found}}
+\caption{The hollow-organ rule does not find the wall (public R2Seg scans; yellow: organ core; red: tissue called wall).
+(a,\,b)~CT: the soft-tissue window ($-20$ to $150$\,HU) covers most of the core of a bladder and a stomach, i.e.\ the contents.
+(c,\,d)~MR bladders: an Otsu split of the core picks speckle (c) or the coil's intensity gradient (d), not the wall.}
+\label{fig:s1_wall}
+\end{figure}
 
 \section{Earlier stage-1 design: conditional probabilistic anatomical reasoning (superseded)}
 \label{sec:s1_old}
