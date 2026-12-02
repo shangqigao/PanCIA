@@ -146,7 +146,16 @@ then against the other organs. A mask receives a confidence $\mu(A_{k,o})\in\{0,
 (wrong side or level), $\tfrac12$ for a mask that violates an expectation that disease or the field of view can explain, $1$
 otherwise. An organ is \emph{usable} if $\mu>0$ and its mask is neither too small nor placed against the spatial priors of the
 knowledge base; truncation, missing contact with a neighbour and extra components depend on the field of view and are not
-reasons to drop an organ. Sub-structures (e.g.\ a liver segment) are merged into their whole organ through the
+reasons to drop an organ. The vertebral spans behind the level check are anatomical priors measured on expert annotations:
+on $194$ TotalSegmentator CT scans (v3.0; adults, studies covering the chest, abdomen or pelvis, with individually labelled
+vertebrae; selected without regard to the pathology field), each of $12$ thoracic and abdominal organs (liver, spleen,
+pancreas, stomach, gallbladder, duodenum, small bowel, kidney, adrenal, heart, lung, inferior vena cava; $51$--$289$ organs
+each, left and right pooled, organs cut by the field of view excluded) takes the median vertebral level of its upper and lower
+edge as its span, and the $95$th percentile of the edge deviations, rounded up to half a level, as its variability. Scans with
+pathology are included, so the variability also covers organs displaced by disease. Organs that cannot be measured there (organs below the
+labelled spine, and the oesophagus and aorta, whose upper end is not reliably captured) keep the span of the knowledge base with a
+variability of one level. The spans are measured on CT only; vertebral levels are anatomy, not image contrast, so the same spans
+are applied to MR. Sub-structures (e.g.\ a liver segment) are merged into their whole organ through the
 \emph{has-part} relations of the knowledge base. Neither organ agent is preferred: where masks of two organs that the knowledge
 base does not relate by containment overlap, the overlap is a \emph{contested region} $C_{o,o'}$, removed from both cores and
 labelled with the relation of the two organs (supply or drainage, vessel--vessel, adjacent, vessel--organ, or none). As in
@@ -295,10 +304,13 @@ natively. The ring statistics are passed to stage~2.
 
 \paragraph{Two versions.}
 Appearance identifies the cancer type and helps only for cancer types seen in training (Section~\ref{sec:s1dev}). Stage~1
-therefore has two versions with the same graph and the same decision rule: \emph{S0} (15 features) for cancer types outside the
-training sites, and \emph{SA} (S0 and appearance, 27 features) for the nine training sites. The cancer type the user states
-for the cohort selects the version and is never a feature. The thresholds of each version are set on out-of-fold scores of
-the scheme that matches its use: leaving one site out for S0, and 5-fold cross-validation by scan for SA.
+therefore exists in two versions with the same graph and the same decision rule: \emph{S0} (15 features) and \emph{SA} (S0
+and appearance, 27 features). The final models, S0+ and SA+, are each trained once on all development and extension scans and
+frozen with two threshold sets, set on nested out-of-fold scores: one from 5-fold cross-validation by patient, for cancer
+types among the nine training sites, and one from leaving one site out, for other cancer types. The cancer type the user
+states for the cohort selects the threshold set and is never a feature. After the held-out evaluation (Section~\ref{sec:s1dev}),
+S0+ is the model for every cancer type; SA+ is reported alongside it to show what appearance adds once a cancer type has been
+seen.
 
 Figures~\ref{fig:s1_example_build} and~\ref{fig:s1_example_decide} follow both steps on one public scan, a pancreatic
 cancer CT with ten BiomedParse candidates; a pelvic MR example with the unresolved pelvic node is given in
@@ -621,57 +633,58 @@ penalised; (vi)~binary touch instead of the compatibility features; (vii)~a rule
 uncertain; (viii)~$\alpha\in\{0.01,0.05,0.10\}$.]
 
 % ===================== Stage-1 development on R2Seg (added 30 Nov 2026) =====================
-% Source: design set only (v1 + v2); the held-back sample v3 has not been read. Numbers from
-% ledger/decision_s1/{clf_site_probe, clf_validate, clf_decide_lesion_noproto_nohost_noloc, clf_category_coverage}.
-% NOTE: the Methodology section on stage 1 still describes the earlier probabilistic design and must be revised to the
-% graph + classifier design described here.
+% Written in stages (user, 2 Dec 2026): features and rule chosen on the development sample (v1 + v2; numbers from
+% ledger/decision_s1/{clf_site_probe, clf_validate, ..._design_wa}); final models S0+ / SA+ trained on v1 + v2 + v4 and frozen
+% (decision_s1/frozen/{S0-2,SA-2}; paper_figdata_plus/); held-out evaluation on v3 (decision_s1/v3_gate_ext/).
 \subsection{Stage-1 development on R2Seg}
 \label{sec:s1dev}
 Stage~1 decides, for every candidate an agent outlines, whether it is a tumour. We developed it on public expert data
-(R2Seg), where every candidate can be checked against an expert label. This section reports how the data were sampled,
-how the validation was nested, and what we learnt. All numbers come from the design set; a fresh sample (v3) is held back
-for one frozen evaluation.
+(R2Seg), where every candidate can be checked against an expert label, in three stages, which this section follows: the
+features and the decision rule were chosen on a development sample; a learning curve on that sample showed that the classifier
+had not saturated, so the training data were extended before the final models were frozen; and a held-back sample was then
+read for the frozen models.
 
 \paragraph{Data and sampling.}
 R2Seg covers nine cancer sites: breast, cervix, colon, kidney, liver, lung (two collections, pooled), pancreas, prostate and
-urinary bladder. We drew one image per patient and 20 tumour scans per site, with patients disjoint across samples
-(Table~\ref{tab:s1_data}). The 135 scans labelled tumour-free (pancreas 80, without pancreatic lesions; prostate 55, without
+urinary bladder. The development sample (v1 and v2) has one image per patient and 20 tumour scans per site, with patients
+disjoint across samples (Table~\ref{tab:s1_data}); it was used to choose the features and the decision rule. The extension
+sample (v4) was added before the final models were frozen, and the held-back sample (v3) was read for the frozen models only. The 135 scans labelled tumour-free (pancreas 80, without pancreatic lesions; prostate 55, without
 significant cancer at biopsy or surgery) are an evaluation reference only: they are never used to fit a model or to choose a threshold. Each agent setting is analysed separately with
 the same code: BiomedParse only (BP), VoxTell only (VT), and their union (BP+VT). A candidate is a 26-connected component of
 at least 0.05\,ml of the raw agent mask. It is \emph{true} if at least half of it lies inside an expert tumour or its Dice
 with the touched tumour is at least 0.1, \emph{false} if it touches no expert tumour, and excluded otherwise. R2Seg
-annotates the primary tumour only, so candidates are scored within the primary organ plus 10\,mm. The design set yields
-11{,}918 candidate rows over the three settings; the classifier is trained on the 5{,}195 in-scope true or false rows of
-the tumour scans (1{,}747 true).
+annotates the primary tumour only, so candidates are scored within the primary organ plus 10\,mm. The development sample
+yields 11{,}918 candidate rows over the three settings, of which 5{,}195 are in-scope true or false rows of the tumour scans
+(1{,}747 true); the final training set (v1, v2 and v4) has 12{,}696 such rows (4{,}000 true).
 
 \paragraph{What the classifier learns from.}
-The training sample is shaped by what R2Seg annotates; we report its biases rather than correct them. Of the 9{,}939
-candidates in tumour scans, 53\% fall within the scored scope (primary organ plus 10\,mm). The share left out differs by site:
-72\% in the pancreas, 70\% in the kidney, about half in the bladder, colon and liver, 42\% in the lung, 15\% in the prostate,
-and none in the breast and cervix, whose scans lie wholly in scope. Most candidates left out lie in the small bowel (868),
-colon (752), stomach (453) and liver (288), so the classifier has seen few negatives in these organs outside their own sites.
-The true class contains annotated primaries only, and scans from FLARE-derived collections may hold unannotated lesions that
-then count as false. Fragmentation is uneven: a scan has a median of one true candidate per agent setting but up to 62. The
-settings are not equally represented (2{,}175 BP, 2{,}218 BP+VT and 802 VT training rows). Finally, both agents were trained on
-data that include R2Seg collections, so their outlines here are in-distribution for them.
+The training sample is shaped by what R2Seg annotates; we report its biases rather than correct them
+(Appendix~\ref{sec:s1_dev_app}). About half of the candidates in tumour scans fall within the scored scope, and the share
+left out differs by site (none in the breast and cervix, 72\% in the pancreas), so the classifier sees few negatives in organs
+such as the small bowel, colon and stomach outside their own sites. The true class contains annotated primaries only,
+unannotated lesions count as false, fragmentation and the agent settings are unevenly represented, and both agents were
+trained on data that include R2Seg collections.
 
 \begin{table}[t]
 \centering\small
-\caption{Samples drawn from R2Seg (one image per patient, 20 tumour scans per site, patients disjoint).}
+\caption{Samples drawn from R2Seg (patients disjoint across samples, except the cervix images of v4).}
 \label{tab:s1_data}
 \setlength{\tabcolsep}{4pt}\footnotesize
 \begin{tabular}{llrrl}
 \hline
 Sample & Seed & Tumour & Tumour-free & Use\\
 \hline
-v1 & 0 & 180 & 135 & design\\
-v2 & 2 & 160$^{a}$ & 135 & design\\
-\textbf{Design set} & & \textbf{340}$^{b}$ & \textbf{135}$^{c}$ & development\\
+v1 & 0 & 180 & 135 & development\\
+v2 & 2 & 160$^{a}$ & 135 & development\\
+v4 & 4 & 498$^{b}$ & 135 & extension\\
+\textbf{Training set} (v1, v2, v4) & & \textbf{838}$^{c}$ & \textbf{135}$^{d}$ & final models\\
 v3 & 3 & 160 & 135 & held back\\
 \hline
 \multicolumn{5}{l}{$^{a}$ No cervix: too few patients left after v1.}\\
-\multicolumn{5}{l}{$^{b}$ 869 expert lesions.}\\
-\multicolumn{5}{l}{$^{c}$ The same scans in every sample; 3 lung scans and 1 duplicate image removed (Section~\ref{sec:s1dev}).}
+\multicolumn{5}{l}{$^{b}$ 474 patients; up to 100 training scans per site; all remaining liver and prostate patients;}\\
+\multicolumn{5}{l}{\quad cervix: the 47 remaining MR images of its 23 patients, kept within one fold per patient.}\\
+\multicolumn{5}{l}{$^{c}$ 2{,}436 expert lesions (development sample: 340 scans, 869 lesions).}\\
+\multicolumn{5}{l}{$^{d}$ The same scans in every sample; 3 lung scans and 1 duplicate image removed (Section~\ref{sec:s1dev}).}
 \end{tabular}
 \end{table}
 
@@ -743,7 +756,7 @@ $+0.006$ with 95\% intervals including zero, and the site probe rose to 0.90.
 
 \begin{table*}[t]
 \centering\small
-\caption{Feature sets of the true/false classifier (design set, nested leave-one-site-out). Within-site AUC is the mean over
+\caption{Feature sets of the true/false classifier (development sample, nested leave-one-site-out). Within-site AUC is the mean over
 the nine held-out sites of the AUC computed within each site; LOSO+LOMO also leaves the tested agent setting out of
 training. Gain: bootstrap median over the elongation baseline. Site probe: macro AUC for predicting the site from the same
 features. Lesion miss: decidable expert lesions missed at the detection threshold (Table~\ref{tab:s1_decision}).
@@ -766,37 +779,29 @@ No protocol & 40 & 0.94 & 0.86\,/\,0.90\,/\,0.84 & -- & 0.12\,/\,0.14\,/\,0.11 &
 \end{tabular}
 \end{table*}
 
-Figure~\ref{fig:s1_auc} shows the adopted classifier site by site. It improves on elongation alone in every held-out site
+Site by site (Appendix~\ref{sec:s1_dev_app}, Fig.~\ref{fig:s1_auc}), the adopted classifier improves on elongation alone in every held-out site
 except the prostate under BP (0.81 vs 0.83) and the cervix under VT (0.98 vs 0.99, 32 candidates), raising the mean within-site AUC from 0.75 to 0.87 (BP), 0.76 to 0.90
 (BP+VT) and 0.73 to 0.84 (VT); the bootstrap 95\% intervals of the gain are 0.09--0.15, 0.11--0.17 and 0.07--0.16. Leaving
 the agent setting out of training changes the per-site AUC by at most 0.06, in either direction.
 
-\begin{figure*}[t]
-\centering
-\IfFileExists{figs/s1_site_auc.pdf}{\includegraphics[width=\linewidth]{figs/s1_site_auc.pdf}}{\fbox{figs/s1\_site\_auc.pdf not found}}
-\caption{True/false discrimination in each held-out site (adopted 15-feature classifier). Grey: elongation baseline;
-filled: classifier trained without the site; open: also trained without the agent setting. VT outlines almost no false
-candidates in pancreas and bladder, so their AUC is not defined.}
-\label{fig:s1_auc}
-\end{figure*}
 
 \paragraph{Appearance: a second version for seen cancer types.}
 Image appearance was tested last, as version SA. Under LOSO it lowers the within-site AUC in every agent setting, significantly under BP+VT and VT
-(Fig.~\ref{fig:s1_versions}a; gain over S0 $-0.010$ [$-0.028$, $0.014$], $-0.014$ [$-0.028$, $-0.003$] and $-0.035$
-[$-0.063$, $-0.008$] for BP, BP+VT and VT), most in the held-out prostate ($-0.07$ to $-0.10$) and for candidates below
-1.35\,ml ($-0.09$), and it raises the site probe from 0.87 to 0.96. On seen cancer types (5-fold by scan) the same features
+(Fig.~\ref{fig:s1_versions}a; gain over S0 $-0.010$ [$-0.026$, $0.012$], $-0.016$ [$-0.029$, $-0.004$] and $-0.031$
+[$-0.059$, $-0.002$] for BP, BP+VT and VT), most in the held-out prostate ($-0.08$ to $-0.10$) and for candidates below
+1.35\,ml ($-0.07$ to $-0.09$), and it raises the site probe from 0.87 to 0.96. On seen cancer types (5-fold by scan) the same features
 raise the within-site AUC from 0.876, 0.903 and 0.852 to 0.886, 0.913 and 0.851 (gain $+0.011$ [$-0.003$, $0.025$], $+0.010$
 [$-0.002$, $0.022$] and $+0.003$ [$-0.030$, $0.037$]), most in the bladder, the liver and, under BP, the prostate
 (Fig.~\ref{fig:s1_versions}b); the cervix under VT is the exception (0.98 to 0.89). Neither result met its pre-registered
 adoption rule (a gain interval above zero in two of three settings). Appearance is site-specific evidence: it helps where the
-model has seen the site and hurts where it has not, as expected if cancer types differ in appearance. We therefore keep two
-versions, S0 for cancer types outside the training sites and SA for the seen types, and carry both into external validation,
-since the design set cannot decide between them.
+model has seen the site and hurts where it has not, as expected if cancer types differ in appearance. We therefore carried both
+versions to the final models and to the held-out evaluation, since the development sample could not decide between them.
 
 \begin{figure*}[t]
 \centering
 \IfFileExists{figs/s1_versions.pdf}{\includegraphics[width=\linewidth]{figs/s1_versions.pdf}}{\fbox{figs/s1\_versions.pdf not found}}
-\caption{Version SA (S0 with appearance relative to the host) against S0. (a)~Gain in the mean within-site AUC
+\caption{Version SA (S0 with appearance relative to the host) against S0 (development sample; raw out-of-fold
+probabilities of the nested decision runs in both schemes). (a)~Gain in the mean within-site AUC
 (median and 95\% interval over 300 scan bootstraps) when the site is held out (red; unseen cancer types) and under 5-fold
 cross-validation by scan (blue; seen cancer types). (b)~The gain in each site ($\times100$; blue: SA better, red: SA worse);
 -- not defined (VT outlines almost no false candidates in pancreas and bladder).}
@@ -805,7 +810,7 @@ cross-validation by scan (blue; seen cancer types). (b)~The gain in each site ($
 
 \paragraph{Why categorical location was removed: borrowed priors.}
 Under LOSO, a categorical value tells the model the share of true candidates it had in the \emph{other} sites. When that
-share differs from the held-out site, the model inherits a wrong prior (Fig.~\ref{fig:s1_borrowed}). With the organ
+share differs from the held-out site, the model inherits a wrong prior (Appendix~\ref{sec:s1_dev_app}, Fig.~\ref{fig:s1_borrowed}). With the organ
 category of the host, the urinary bladder shares the category \emph{hollow organ} with the colon: trained without bladder,
 the category carries the colon's share of true candidates (0.10) instead of the bladder's (0.54), and bladder tumours were
 missed. The prostate went the other way: its true candidates lie in the neutral pelvic node, whose category was learnt
@@ -817,14 +822,6 @@ properties of the site, not of the candidate. Removing all discrete location cat
 (Table~\ref{tab:s1_sets}). Continuous features are not immune to this effect, so any new feature must show the same
 direction of effect within most sites before it is admitted.
 
-\begin{figure}[t]
-\centering
-\IfFileExists{figs/s1_borrowed_prior.pdf}{\includegraphics[width=\linewidth]{figs/s1_borrowed_prior.pdf}}{\fbox{figs/s1\_borrowed\_prior.pdf not found}}
-\caption{Borrowed priors of categorical features. Each point is one value of a category in one site (size: number of
-candidates). $x$: share of true candidates in that site; $y$: the share the model learns from the other sites when this site
-is held out. Points far from the diagonal receive a wrong prior.}
-\label{fig:s1_borrowed}
-\end{figure}
 
 \paragraph{Decision: two thresholds chosen by the user.}
 The decision unit is the fragment group, scored by the highest probability among its members that no normal structure
@@ -837,134 +834,167 @@ expected. The \emph{screening} threshold accepts at most 5\% of false groups and
 are tumour-free. The user chooses the threshold by cohort, which acts as a prior. Groups that pass the detection threshold but have no eligible
 member are left uncertain, and so are, in screening mode, groups scoring between the two thresholds.
 
-Table~\ref{tab:s1_decision} and Fig.~\ref{fig:s1_lesions} report the held-out results. In detection mode, 6.0\%, 4.0\% and
-2.5\% of decidable lesions are missed (BP, BP+VT, VT), close to the 5\% target; every site except the prostate stays at or
-below 12\%. In screening mode, 2.8--3.9\% of false groups are accepted with BP and BP+VT and 12.7\% with VT, and 9--21 of
-the 135 tumour-free scans contain an accepted group, at the cost of missing 29--43\% of decidable lesions. VT accepts more false
-groups because the thresholds are shared by the three settings (5\% of false groups is met over the settings together, 4.9\%) and
-VT's false outlines are compact and organ-like: a visual audit of the 54 false groups VT accepts in screening mode found mostly
-normal structures (normal pancreas, the anterior fibromuscular stroma of the prostate, bowel content), some lesions the experts did
-not annotate (second breast lesions, lung nodules, renal cysts, post-surgical changes), and three lung scans listed as
-tumour-free that were NSCLC-Radiomics patients without a tumour label. Giving the three settings equal weight in training did
-not change VT's false acceptance (screening, site held out: 12.7\% to 13.1\%; within-site AUC within 0.01 in every setting),
-so it does not come from VT's smaller share of the training candidates (802 of 5{,}195); VT's false outlines resemble tumours
-in the features themselves. These three scans, and one prostate image that duplicated
-another, were removed from the tumour-free reference; all tumour-free figures are for the corrected 135 scans. The
-thresholds chosen without the held-out site are stable (detection 0.04--0.11, screening 0.83--0.91). The limits of stage~1
-lie mostly outside the decision: of the 869 expert lesions, 179--284 are never outlined by the agent and 74--115 more are
-too small to measure under RECIST.
+On the development sample the nested decision met its targets closely (detection miss 6.0\%, 4.0\% and 2.5\% of
+decidable lesions with the site held out, for BP, BP+VT and VT; Appendix~\ref{sec:s1_dev_app}, Table~\ref{tab:s1_decision_dev}).
 
-Table~\ref{tab:s1_decision} also gives version SA and the 5-fold scheme. On seen cancer types, SA lowers the screening miss
-by 3--8 points (to 30.5\%, 23.2\% and 22.4\%) and flags fewer tumour-free scans (7, 21 and 12), and its detection miss stays
-within one point of S0 except under VT (2.7\% vs 1.7\%, 13 vs 8 of 473 decidable lesions), where it exceeded the
-pre-registered limit by one lesion. When the site is held out, SA also misses fewer lesions, but in detection mode it flags
-more tumour-free scans (119, 129 and 61 vs 95, 104 and 44).
+\paragraph{Training-set size and the final models.}
+Before freezing, we asked whether more training scans would help, with a learning curve on the development sample: the
+training scans of every fold were subsampled per site (25--100\%, five repeats; held-out folds complete;
+Appendix~\ref{sec:s1_dev_app}, Fig.~\ref{fig:s1_lc}). The pre-stated rule (a gain per doubling of the training scans with its
+interval above zero in all three settings, 5-fold cross-validation) was met by both versions: the within-site AUC rose by
+0.012, 0.013 and 0.027 per doubling for S0 and by 0.008, 0.004 and 0.011 for SA (BP, BP+VT, VT), and the screening miss fell.
+With the site held out, S0 still rose but SA did not (0.006, 0.000 and 0.006, intervals including zero): appearance does not
+gain across cancer types with more data. We therefore drew the extension sample v4 (Table~\ref{tab:s1_data}) and refitted both
+versions on v1, v2 and v4 without changing any feature or rule. The final models, S0+ and SA+, are trained once on all 838
+tumour scans and frozen with two threshold sets each ($t_{\mathrm{det}}$\,/\,$t_{\mathrm{scr}}$): from nested 5-fold
+cross-validation by patient, for seen cancer types, 0.234\,/\,0.857 (S0+) and 0.198\,/\,0.833 (SA+); from nested
+leave-one-site-out, for other types, 0.147\,/\,0.842 and 0.041\,/\,0.798. Judged on the same 340 development scans, the
+extension raised the within-site AUC under 5-fold cross-validation by 0.011--0.018 for S0 and 0.014--0.028 for SA
+(Appendix~\ref{sec:s1_dev_app}, Table~\ref{tab:s1_ext}).
+
+Table~\ref{tab:s1_decision} and Fig.~\ref{fig:s1_lesions} report the nested out-of-fold decisions of the final models on all
+838 tumour scans (2{,}436 expert lesions) and the 135 tumour-free scans. The within-site AUC of S0+ is 0.887, 0.914 and 0.875
+with the site held out (BP, BP+VT, VT) and 0.893, 0.916 and 0.872 when every type is seen. In detection mode, S0+ misses 7.4\%, 4.1\% and 2.3\%
+of decidable lesions with the site held out (BP, BP+VT, VT) and 6.5\%, 3.6\% and 1.9\% when every type is seen; every held-out
+site except the prostate stays below 10\%. In screening mode it accepts 2.2--3.6\% of false groups with BP and BP+VT and
+12.5--12.6\% with VT, and 9--21 of the 135 tumour-free scans contain an accepted group, at the cost of missing 26--39\% of
+decidable lesions. VT accepts more false groups because the thresholds are shared by the three settings and VT's false
+outlines are compact and organ-like: a visual audit of the 54 false groups VT accepted in screening mode on the development
+sample found mostly normal structures (normal pancreas, the anterior fibromuscular stroma of the prostate, bowel content) and
+some lesions the experts did not annotate, and giving the three settings equal weight in training did not change VT's false
+acceptance (Appendix~\ref{sec:s1_dev_app}). The audit also found three lung scans listed as tumour-free that were
+NSCLC-Radiomics patients without a tumour label; these, and one prostate image that duplicated another, were removed from the
+tumour-free reference, and all tumour-free figures are for the corrected 135 scans. The fold thresholds are stable (detection
+0.10--0.20, screening 0.81--0.87, site held out). The limits of stage~1 lie mostly outside the decision: of the 2{,}436 expert
+lesions, 908--1{,}142 are never outlined by the agent and 137--226 more are too small to measure under RECIST.
+
+Table~\ref{tab:s1_decision} also gives SA+. On seen cancer types it lowers the screening miss by 4--7 points (to 28.6\%,
+20.4\% and 19.5\%) and accepts fewer false groups in both modes, with a detection miss within 0.6 points of S0+. With the site
+held out it gains nothing: its within-site AUC is 0.02 lower than that of S0+ in every setting, and in detection mode it
+accepts more false groups with BP and BP+VT (27.8\% and 28.4\% vs 18.6\% and 20.6\%) and flags more tumour-free scans (98,
+120 and 54 vs 79, 111 and 52).
 
 Figures~\ref{fig:s1_sweep_loso} and~\ref{fig:s1_sweep_scan} follow the operating point between the two thresholds,
-comparing S0 and SA within each validation scheme. Within each held-out fold the acceptance threshold is moved from
+comparing S0+ and SA+ within each validation scheme. Within each held-out fold the acceptance threshold is moved from
 $t_{\mathrm{det}}$ to $t_{\mathrm{scr}}$ in equal steps, using the stored out-of-fold scores without refitting, so the nesting is
-kept; the end points reproduce Table~\ref{tab:s1_decision}. The trade-off is not linear. For S0 with the site held out, the
-first quarter of the way halves the tumour-free scans flagged with BP (95 to 49) and lowers the false groups accepted from
-22\% to 13\%, while the lesion miss rises from 6\% to 17\%; the last quarter removes fewer false groups (6\% to 3\%) but raises
-the miss from 31\% to 43\%. With the site held out, SA accepts fewer false groups than S0 at the same point of the path (at a
-quarter: 10\%, 11\% and 24\% vs 13\%, 14\% and 28\% for BP, BP+VT and VT) but misses as many or more lesions (18\%, 12\% and
-12\% vs 17\%, 10\% and 7\%). On seen cancer types (5-fold by scan) both curves are flatter than with the site held out, and SA
-is better on both errors under BP and BP+VT (at a quarter: miss 8.0\% and 5.7\% vs 10.4\% and 8.2\%; false groups 8\% and 9\%
-vs 11\% and 14\%); under VT it accepts fewer false groups (22\% vs 32\%) but misses more lesions (4.9\% vs 3.2\%). Most of the
-gain in stability thus comes from having seen the cancer type, with a further gain from appearance when it has been seen. The
-prostate is the worst site along most of every curve. We keep the two pre-specified operating points; the curves show what
-an intermediate threshold would cost.
+kept; the end points reproduce Table~\ref{tab:s1_decision}. The trade-off is not linear. For S0+ with the site held out, the
+first quarter of the way lowers the tumour-free scans flagged with BP from 79 to 46 and the false groups accepted from 19\% to
+11\%, while the lesion miss rises from 7\% to 14\%; the last quarter removes fewer false groups (5\% to 2\%) but raises the miss
+from 27\% to 39\%. With the site held out, SA+ accepts fewer false groups than S0+ at a quarter of the path (10\%, 12\% and 22\%
+vs 11\%, 14\% and 30\% for BP, BP+VT and VT) but misses more lesions (16\%, 12\% and 11\% vs 14\%, 9\% and 7\%). On seen cancer
+types (5-fold by patient) both curves are flatter than with the site held out, and at a quarter SA+ accepts fewer false groups
+(7\%, 9\% and 23\% vs 10\%, 13\% and 29\%) at a lesion miss no higher than that of S0+ (10.3\%, 5.6\% and 4.6\% vs 11.3\%, 7.3\%
+and 4.6\%). Most of the gain in stability thus comes from having seen the cancer type, with a further gain from appearance when
+it has been seen. The prostate is the worst site along most of every curve. We keep the two pre-specified operating points;
+the curves show what an intermediate threshold would cost.
 
 \begin{figure*}[t]
 \centering
-\IfFileExists{figs/s1_threshold_sweep_loso.pdf}{\includegraphics[width=\linewidth]{figs/s1_threshold_sweep_loso.pdf}}{\fbox{figs/s1\_threshold\_sweep\_loso.pdf not found}}
-\caption{From the detection to the screening threshold, cancer type held out (nested leave-one-site-out). In each held-out
-fold the acceptance threshold moves from $t_{\mathrm{det}}$ ($\lambda=0$) to $\max(t_{\mathrm{det}},t_{\mathrm{scr}})$
-($\lambda=1$); groups below $t_{\mathrm{det}}$ stay rejected. Solid: S0; dashed: SA; dots: the operating points of
-Table~\ref{tab:s1_decision}. (a)~Decidable expert lesions not accepted. (b)~False groups accepted in tumour scans.
-(c)~Tumour-free scans with at least one accepted group.}
+\IfFileExists{figs/s1_threshold_sweep_loso_plus.pdf}{\includegraphics[width=\linewidth]{figs/s1_threshold_sweep_loso_plus.pdf}}{\fbox{figs/s1\_threshold\_sweep\_loso\_plus.pdf not found}}
+\caption{Final models, from the detection to the screening threshold, cancer type held out (nested leave-one-site-out; 838
+tumour scans). In each held-out fold the acceptance threshold moves from $t_{\mathrm{det}}$ ($\lambda=0$) to
+$\max(t_{\mathrm{det}},t_{\mathrm{scr}})$ ($\lambda=1$); groups below $t_{\mathrm{det}}$ stay rejected. Solid: S0+; dashed: SA+;
+dots: the operating points of Table~\ref{tab:s1_decision}. (a)~Decidable expert lesions not accepted. (b)~False groups accepted
+in tumour scans. (c)~Tumour-free scans with at least one accepted group.}
 \label{fig:s1_sweep_loso}
 \end{figure*}
 
 \begin{figure*}[t]
 \centering
-\IfFileExists{figs/s1_threshold_sweep_scan.pdf}{\includegraphics[width=\linewidth]{figs/s1_threshold_sweep_scan.pdf}}{\fbox{figs/s1\_threshold\_sweep\_scan.pdf not found}}
-\caption{As Fig.~\ref{fig:s1_sweep_loso}, with every cancer type seen in training (nested 5-fold cross-validation by scan).}
+\IfFileExists{figs/s1_threshold_sweep_scan_plus.pdf}{\includegraphics[width=\linewidth]{figs/s1_threshold_sweep_scan_plus.pdf}}{\fbox{figs/s1\_threshold\_sweep\_scan\_plus.pdf not found}}
+\caption{As Fig.~\ref{fig:s1_sweep_loso}, with every cancer type seen in training (nested 5-fold cross-validation by patient).}
 \label{fig:s1_sweep_scan}
 \end{figure*}
 
 \begin{table*}[t]
 \centering\small
-\caption{Decision with the two thresholds for both versions and both validation schemes (869 expert lesions in 340 tumour
-scans; 135 tumour-free scans). LOSO: nested leave-one-site-out (unseen cancer types); 5-fold: nested 5-fold cross-validation by
-scan (seen cancer types). Miss: decidable expert lesions not accepted. Worst: the highest miss of any held-out site (the
-prostate for S0, LOSO). False acc.: false groups accepted in tumour scans. TF scans: tumour-free scans with at least one
-accepted group. Values are BP\,/\,BP+VT\,/\,VT.}
+\caption{Decision of the final models with the two thresholds, both validation schemes (nested out of fold; 2{,}436 expert
+lesions in 838 tumour scans; 135 tumour-free scans). LOSO: nested leave-one-site-out (unseen cancer types); 5-fold: nested
+5-fold cross-validation by patient (seen cancer types). Miss: decidable expert lesions not accepted.
+Worst: the highest miss of any held-out site (the prostate in every row). False acc.: false groups accepted in tumour scans.
+TF scans: tumour-free scans with at least one accepted group. Values are BP\,/\,BP+VT\,/\,VT.}
 \label{tab:s1_decision}
 \setlength{\tabcolsep}{2pt}\footnotesize
 \begin{tabular}{llccccccc}
 \hline
  & & \multicolumn{4}{c}{Detection threshold} & \multicolumn{3}{c}{Screening threshold}\\
-Version & Scheme & Miss (\%) & Worst (\%) & False acc. (\%) & TF scans & Miss (\%) & False acc. (\%) & TF scans\\
+Model & Scheme & Miss (\%) & Worst (\%) & False acc. (\%) & TF scans & Miss (\%) & False acc. (\%) & TF scans\\
 \hline
-S0 & LOSO & 6.0\,/\,4.0\,/\,2.5 & 25.9\,/\,20.6\,/\,36.7 & 22.2\,/\,23.5\,/\,36.7 & 95\,/\,104\,/\,44 & 43.4\,/\,33.3\,/\,29.2 & 2.8\,/\,3.9\,/\,12.7 & 9\,/\,21\,/\,14\\
-SA & LOSO & 4.8\,/\,2.9\,/\,2.1 & 17.6\,/\,13.3\,/\,16.7 & 27.0\,/\,28.2\,/\,37.5 & 119\,/\,129\,/\,61 & 36.7\,/\,29.3\,/\,29.2 & 3.7\,/\,4.7\,/\,13.5 & 11\,/\,18\,/\,8\\
+S0+ & LOSO & 7.4\,/\,4.1\,/\,2.3 & 45.3\,/\,23.9\,/\,24.6 & 18.6\,/\,20.6\,/\,34.1 & 79\,/\,111\,/\,52 & 39.3\,/\,30.8\,/\,26.2 & 2.4\,/\,3.4\,/\,12.6 & 10\,/\,18\,/\,14\\
+SA+ & LOSO & 5.3\,/\,3.5\,/\,2.6 & 45.3\,/\,28.4\,/\,36.8 & 27.8\,/\,28.4\,/\,33.4 & 98\,/\,120\,/\,54 & 38.0\,/\,31.9\,/\,29.6 & 2.9\,/\,3.6\,/\,9.1 & 10\,/\,19\,/\,10\\
 \hline
-S0 & 5-fold & 5.4\,/\,3.2\,/\,1.7 & 17.6\,/\,7.8\,/\,13.3 & 21.0\,/\,23.2\,/\,37.5 & 95\,/\,108\,/\,60 & 38.6\,/\,29.1\,/\,25.8 & 2.0\,/\,3.0\,/\,11.2 & 9\,/\,25\,/\,15\\
-SA & 5-fold & 4.6\,/\,2.9\,/\,2.7 & 17.6\,/\,7.8\,/\,11.9 & 18.8\,/\,21.0\,/\,35.9 & 95\,/\,111\,/\,58 & 30.5\,/\,23.2\,/\,22.4 & 1.8\,/\,2.8\,/\,9.2 & 7\,/\,21\,/\,12\\
+S0+ & 5-fold & 6.5\,/\,3.6\,/\,1.9 & 24.5\,/\,11.9\,/\,10.5 & 15.4\,/\,17.5\,/\,33.4 & 80\,/\,101\,/\,58 & 35.3\,/\,25.6\,/\,23.2 & 2.2\,/\,3.6\,/\,12.5 & 9\,/\,21\,/\,15\\
+SA+ & 5-fold & 5.9\,/\,3.4\,/\,2.3 & 20.8\,/\,16.4\,/\,15.8 & 11.3\,/\,13.2\,/\,28.6 & 67\,/\,90\,/\,57 & 28.6\,/\,20.4\,/\,19.5 & 1.3\,/\,2.3\,/\,8.5 & 9\,/\,24\,/\,14\\
 \hline
 \end{tabular}
 \end{table*}
 
 \begin{figure*}[t]
 \centering
-\IfFileExists{figs/s1_lesions.pdf}{\includegraphics[width=\linewidth]{figs/s1_lesions.pdf}}{\fbox{figs/s1\_lesions.pdf not found}}
-\caption{Expert lesions under the detection threshold (adopted classifier, nested leave-one-site-out). (a)~Each of the 869
-lesions is detected, missed although decidable, not reached by an eligible group, non-measurable under RECIST~1.1, or never
-outlined by the agent. (b)~Share of decidable lesions missed in each held-out site.}
+\IfFileExists{figs/s1_lesions_plus.pdf}{\includegraphics[width=\linewidth]{figs/s1_lesions_plus.pdf}}{\fbox{figs/s1\_lesions\_plus.pdf not found}}
+\caption{Expert lesions under the detection threshold (S0+, nested leave-one-site-out). (a)~Each of the 2{,}436 lesions is
+detected, missed although decidable, not reached by an eligible group, non-measurable under RECIST~1.1, or never outlined by
+the agent. (b)~Share of decidable lesions missed in each held-out site.}
 \label{fig:s1_lesions}
 \end{figure*}
 
 \paragraph{Failure analysis: small intraprostatic tumours.}
-The prostate is the one site where detection fails (21--37\% of decidable lesions missed). Prostate lesions are small
+The prostate is the one site where detection fails (24--45\% of decidable lesions missed by S0+ when the prostate is held
+out; 11--25\% when it is seen in training). On the development sample, prostate lesions are small
 (median 0.72\,ml, longest diameter 14\,mm), and the missed ones are smaller still (about 1\,ml vs 2.3\,ml for detected
-ones). Table~\ref{tab:s1_prostate} compares their true candidates with the false candidates in the same glands. The missed
+ones). Table~\ref{tab:s1_prostate} (Appendix~\ref{sec:s1_dev_app}) compares their true candidates with the false candidates in the same glands. The missed
 tumours resemble the false candidates in size, thickness and location (all inside the gland), and they score as low (median
 0.06 vs 0.05); the agents also outline them only partly (Dice 0.48). Shape, size and organ-level location cannot separate
 a small intraglandular tumour from the agents' false blobs in a normal gland. Clinically this separation relies on image
 appearance (T2 signal, diffusion), which is the very information the agents already use to segment; S0 deliberately
 does not re-use it. Appearance relative to the gland (SA) helps once prostate tumours are seen in training (within-prostate AUC
-under BP 0.879 to 0.920, 5-fold by scan) but not when the prostate is held out (0.81 to 0.74): it does not transfer from other
+under BP 0.879 to 0.920, 5-fold by scan, development sample) but not when the prostate is held out (0.81 to 0.74): it does not transfer from other
 sites. We report the prostate as a known limitation of geometric and graph evidence for unseen cancer types.
 
-\begin{table}[t]
-\centering\small
-\caption{Prostate, held out: true candidates of missed and detected lesions vs false candidates (medians; computed with the
-26-feature model, before discrete location was removed).}
-\label{tab:s1_prostate}
-\setlength{\tabcolsep}{3pt}\footnotesize
-\begin{tabular}{lrrr}
-\hline
- & \shortstack{Missed\\(true, $n$=30)} & \shortstack{Detected\\(true, $n$=62)} & \shortstack{False\\($n$=636)}\\
-\hline
-Score & 0.06 & 0.49 & 0.05\\
-Volume (ml) & 0.82 & 2.93 & 0.57\\
-Longest diameter (mm) & 16.0 & 29.6 & 14.5\\
-Elongation & 2.53 & 2.27 & 2.92\\
-Thickness (mm) & 6.3 & 10.2 & 6.0\\
-In gland / node core & 100\% & 95\% & 75\%\\
-\hline
-\end{tabular}
-\end{table}
 \paragraph{The hollow-organ rule is not a wall test.}
 On CT, rule W explains a candidate made of soft tissue ($-20$ to $150$\,HU) in the core of a hollow organ. We checked whether
 this tissue is the organ wall. It is not: 73--95\% of the core of the bladder and 97\% of the gallbladder fall in the window,
 because urine, bile and fluid-filled bowel have soft-tissue density and the organ masks do not separate wall from contents
 (Appendix~\ref{sec:s1_supp}, Fig.~\ref{fig:s1_wall}). On MR no intensity window separates them; an automatic two-class split
 of the core follows speckle or the coil's intensity gradient, and a trial MR wall rule explained small true bladder and cervix
-lesions, so it was dropped. Within scope, W explains 3, 1 and 1 true candidates and 174, 179 and 29 false ones (BP, BP+VT,
+lesions, so it was dropped. Within scope on the development sample, W explains 3, 1 and 1 true candidates and 174, 179 and 29 false ones (BP, BP+VT,
 VT), and 390 candidates in tumour-free scans: it removes agent outlines of normal hollow-organ contents, and is described as
 such.
+
+\paragraph{Held-out evaluation.}
+The held-back sample v3 (160 tumour scans, 355 expert lesions; eight sites, no cervix) was processed with the frozen anatomy
+layer and read for the frozen models, with gates stated in advance (thresholds for seen cancer types; sites equal; 95\%
+intervals from a scan bootstrap stratified by site): G1, a detection miss whose interval reaches 5\% or less; G2, a share of
+false groups accepted in screening mode whose interval reaches 5\% or less; G3, a gain in within-site AUC of SA+ over S0+ with
+its interval above zero in two of the three settings and a median of at least zero in all. SA+ was to become the model for seen
+cancer types only if it met G1 and G2 in every setting and G3. Both models meet G1 in every setting, and G2 with BP and BP+VT
+but not with VT (S0+ 15.4\% [8.7, 25.0], SA+ 11.7\% [5.5, 21.1]; Table~\ref{tab:s1_v3}). G3 does not replicate (gain 0.017
+[0.001, 0.033], 0.004 [$-0.007$, 0.017] and 0.012 [$-0.020$, 0.042]). S0+ is therefore the final model for every cancer type,
+with the threshold set chosen by whether the type was seen in training. SA+ lowers the screening miss on seen types (27.5\%,
+19.7\% and 15.0\% vs 34.2\%, 23.5\% and 23.3\%) and is reported alongside it. VT's false acceptance in screening mode is the
+weakness common to both. The tumour-free reference is the same 135 scans as in development, so its counts are not a fresh
+estimate, and v3 had been read once before, for the development-sample models; the extension was decided on the learning curve
+alone (Appendix~\ref{sec:s1_dev_app}).
+
+\begin{table*}[t]
+\centering\small
+\caption{Held-out sample v3 (160 tumour scans; 198, 206 and 179 decidable expert lesions for BP, BP+VT and VT; 135 tumour-free
+scans, not fresh). Frozen final models with the thresholds for seen (ID) and unseen (OOD) cancer types; sites weighted equally.
+G1 and G2 are gated on the ID rows; $^{\times}$ not met (interval above 5\%). Values are BP\,/\,BP+VT\,/\,VT.}
+\label{tab:s1_v3}
+\setlength{\tabcolsep}{3pt}\footnotesize
+\begin{tabular}{llccccc}
+\hline
+ & & \multicolumn{2}{c}{Detection threshold} & \multicolumn{3}{c}{Screening threshold}\\
+Model & Thresholds & Miss (\%, G1) & False acc. (\%) & Miss (\%) & False acc. (\%, G2) & TF scans\\
+\hline
+S0+ & ID & 6.4\,/\,4.0\,/\,1.9 & 14.8\,/\,18.2\,/\,45.2 & 34.2\,/\,23.5\,/\,23.3 & 3.0\,/\,4.9\,/\,15.4$^{\times}$ & 8\,/\,21\,/\,14\\
+S0+ & OOD & 3.9\,/\,1.2\,/\,0.0 & 20.1\,/\,22.1\,/\,48.1 & 32.4\,/\,21.0\,/\,22.0 & 3.3\,/\,5.1\,/\,15.8 & 8\,/\,23\,/\,15\\
+SA+ & ID & 4.7\,/\,4.8\,/\,2.3 & 13.4\,/\,17.7\,/\,42.3 & 27.5\,/\,19.7\,/\,15.0 & 2.0\,/\,3.8\,/\,11.7$^{\times}$ & 10\,/\,23\,/\,12\\
+SA+ & OOD & 1.2\,/\,0.0\,/\,0.0 & 30.2\,/\,31.6\,/\,57.1 & 24.9\,/\,17.7\,/\,13.8 & 2.9\,/\,4.8\,/\,14.1 & 11\,/\,29\,/\,16\\
+\hline
+\end{tabular}
+\end{table*}
 
 \paragraph{Non-generalisable features in pan-cancer imaging.}
 Development on R2Seg met four kinds of feature that look informative but do not carry over to an unseen cancer type.
@@ -976,7 +1006,8 @@ the clearest case, and it reflects real heterogeneity: cancer types differ in ho
 predict the cancer type and even the primary site of a metastasis \cite{lu2021toad}. A feature that predicts the cancer type
 cannot be expected to transfer to a type it has not seen. Studies that pool or fuse data across cancer types should therefore
 probe every feature for cancer-type identity, evaluate leaving one cancer type out, and keep cancer-type-predictive features
-only in models applied to the types they were trained on, which is why stage~1 has two versions.
+only in models applied to the types they were trained on, which is why SA+, though better on seen types in screening, is
+not the model applied to an unseen type.
 % ===================== end of stage-1 development =====================
 
 
@@ -985,8 +1016,8 @@ only in models applied to the types they were trained on, which is why stage~1 h
   \item Image quality control relies on what the anatomy agents can segment; a scan whose organs fail for reasons other than quality (unusual anatomy, post-surgical change outside the primary, or a dedicated protocol with little anatomy in view) may be graded degraded.
   \item There is no voxel-level ground truth, so accuracy is assessed through stage-free yardsticks, expert data and
   blind ratings of candidates.
-  \item Stage~1 decides only what an agent outlines: of the 869 expert lesions of the design set, 179--284 are never
-  outlined and 74--115 more are too small to measure under RECIST~1.1; these are reported, not decided.
+  \item Stage~1 decides only what an agent outlines: of the 2{,}436 expert lesions of the training scans, 908--1{,}142 are
+  never outlined and 137--226 more are too small to measure under RECIST~1.1; these are reported, not decided.
   \item Stage~1 is trained on the primary tumours R2Seg annotates, within the primary organ plus 10\,mm. Candidates in other
   organs (small bowel, stomach, colon outside colon cancer) are rarely seen as negatives, unannotated lesions count as false,
   and metastases are not part of training.
@@ -995,9 +1026,12 @@ only in models applied to the types they were trained on, which is why stage~1 h
   \item Within R2Seg, site, dataset and protocol coincide; a site-specific feature cannot be attributed to anatomy, tumour
   biology or acquisition.
   \item Rule W tests hollow-organ contents on CT, not the wall; MR has no W.
-  \item Small intraglandular prostate lesions are missed by S0 (21--37\% of decidable lesions when the prostate is held out).
-  \item The version is chosen by the cancer type the user states; a mislabelled or mixed cohort sends seen types to S0 or
-  unseen types to SA.
+  \item Small intraglandular prostate lesions are missed by S0+ (24--45\% of decidable lesions when the prostate is held out).
+  \item The threshold set is chosen by the cancer type the user states; a mislabelled or mixed cohort gets the thresholds of
+  the other scheme.
+  \item The held-back sample v3 was read twice (development-sample models, then the final models). The extension was decided
+  without it, but the final models' v3 results are not a first reading of the sample, and the tumour-free reference is not
+  fresh.
   \item The tumour-free reference covers two sites (pancreas, prostate; 135 scans), so specificity on tumour-free scans is
   measured only there.
   \item Other or indeterminate lesions are reported but not characterised.
@@ -1165,8 +1199,8 @@ mode all three are uncertain.}
 \paragraph{Site, dataset and protocol in the lung.}
 The lung is the one R2Seg site with two collections of the same cancer type (MSD lung and NSCLC-Radiomics). If the site probe
 reflected anatomy or tumour biology only, it should not separate them. We probed the collection (binary AUC, 5-fold
-cross-validation by scan) with 20 extra MSD lung scans, processed for this probe only and outside every development or
-held-back sample (Table~\ref{tab:s1_lung}). Every feature block identifies the collection, the protocol perfectly; on false
+cross-validation by scan) with 20 extra MSD lung scans, processed for this probe and outside the development and held-back samples (they later
+joined the extension sample v4) (Table~\ref{tab:s1_lung}). Every feature block identifies the collection, the protocol perfectly; on false
 candidates geometry does so better than appearance. With only the 4 MSD scans of the design set, appearance seemed to separate
 mainly the true tumours; this did not replicate.
 
@@ -1199,6 +1233,178 @@ Figure~\ref{fig:s1_wall} shows the tissue that rule W reads as soft tissue on CT
 (c,\,d)~MR bladders: an Otsu split of the core picks speckle (c) or the coil's intensity gradient (d), not the wall.}
 \label{fig:s1_wall}
 \end{figure}
+
+\section{Stage-1 development sample: earlier models and the extension}
+\label{sec:s1_dev_app}
+This appendix gives the results of the models trained on the development sample alone (S0 and SA; v1 and v2, 340 tumour
+scans), the learning curve that led to the extension, and the comparison of these models with the final ones (S0+ and SA+).
+
+\paragraph{What the classifier learns from (development sample).}
+The training sample is shaped by what R2Seg annotates; we report its biases rather than correct them. Of the 9{,}939
+candidates in tumour scans, 53\% fall within the scored scope (primary organ plus 10\,mm). The share left out differs by site:
+72\% in the pancreas, 70\% in the kidney, about half in the bladder, colon and liver, 42\% in the lung, 15\% in the prostate,
+and none in the breast and cervix, whose scans lie wholly in scope. Most candidates left out lie in the small bowel (868),
+colon (752), stomach (453) and liver (288), so the classifier has seen few negatives in these organs outside their own sites.
+The true class contains annotated primaries only, and scans from FLARE-derived collections may hold unannotated lesions that
+then count as false. Fragmentation is uneven: a scan has a median of one true candidate per agent setting but up to 62. The
+settings are not equally represented (2{,}175 BP, 2{,}218 BP+VT and 802 VT training rows). Finally, both agents were trained on
+data that include R2Seg collections, so their outlines here are in-distribution for them.
+
+\paragraph{Per-site discrimination and borrowed priors.}
+Figure~\ref{fig:s1_auc} gives the within-site AUC of S0 in each held-out site, and Fig.~\ref{fig:s1_borrowed} the borrowed
+priors of the categorical features removed from the classifier (Section~\ref{sec:s1dev}).
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_site_auc.pdf}{\includegraphics[width=\linewidth]{figs/s1_site_auc.pdf}}{\fbox{figs/s1\_site\_auc.pdf not found}}
+\caption{True/false discrimination in each held-out site (adopted 15-feature classifier). Grey: elongation baseline;
+filled: classifier trained without the site; open: also trained without the agent setting. VT outlines almost no false
+candidates in pancreas and bladder, so their AUC is not defined.}
+\label{fig:s1_auc}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\IfFileExists{figs/s1_borrowed_prior.pdf}{\includegraphics[width=\linewidth]{figs/s1_borrowed_prior.pdf}}{\fbox{figs/s1\_borrowed\_prior.pdf not found}}
+\caption{Borrowed priors of categorical features. Each point is one value of a category in one site (size: number of
+candidates). $x$: share of true candidates in that site; $y$: the share the model learns from the other sites when this site
+is held out. Points far from the diagonal receive a wrong prior.}
+\label{fig:s1_borrowed}
+\end{figure}
+
+\paragraph{Decision on the development sample.}
+Table~\ref{tab:s1_decision_dev} gives the nested decisions of S0 and SA trained on the development sample, and
+Figs.~\ref{fig:s1_sweep_loso_dev} and~\ref{fig:s1_sweep_scan_dev} the threshold sweeps. In detection mode S0 missed 6.0\%, 4.0\%
+and 2.5\% of decidable lesions with the site held out (every site except the prostate at or below 12\%); in screening mode it
+accepted 2.8--3.9\% of false groups with BP and BP+VT and 12.7\% with VT. The thresholds are shared by the three settings: 5\%
+of false groups is met over the settings together (4.9\%). The visual audit of the 54 false groups VT accepted in screening
+mode found mostly normal structures (normal pancreas, the anterior fibromuscular stroma of the prostate, bowel content), some
+lesions the experts did not annotate (second breast lesions, lung nodules, renal cysts, post-surgical changes), and the three
+mislabelled lung scans. Giving the three settings equal weight in training did not change VT's false acceptance (screening,
+site held out: 12.7\% to 13.1\%; within-site AUC within 0.01 in every setting), so it does not come from VT's smaller share of
+the training candidates (802 of 5{,}195). On seen cancer types SA lowered the screening miss by 3--8 points and flagged fewer
+tumour-free scans, with a detection miss within one point of S0 except under VT (2.7\% vs 1.7\%).
+
+\begin{table*}[t]
+\centering\small
+\caption{Development sample: decision of S0 and SA trained on v1 and v2 alone (869 expert lesions in 340 tumour
+scans; 135 tumour-free scans). LOSO: nested leave-one-site-out (unseen cancer types); 5-fold: nested 5-fold cross-validation by
+scan (seen cancer types). Miss: decidable expert lesions not accepted. Worst: the highest miss of any held-out site (the
+prostate for S0, LOSO). False acc.: false groups accepted in tumour scans. TF scans: tumour-free scans with at least one
+accepted group. Values are BP\,/\,BP+VT\,/\,VT.}
+\label{tab:s1_decision_dev}
+\setlength{\tabcolsep}{2pt}\footnotesize
+\begin{tabular}{llccccccc}
+\hline
+ & & \multicolumn{4}{c}{Detection threshold} & \multicolumn{3}{c}{Screening threshold}\\
+Version & Scheme & Miss (\%) & Worst (\%) & False acc. (\%) & TF scans & Miss (\%) & False acc. (\%) & TF scans\\
+\hline
+S0 & LOSO & 6.0\,/\,4.0\,/\,2.5 & 25.9\,/\,20.6\,/\,36.7 & 22.2\,/\,23.5\,/\,36.7 & 95\,/\,104\,/\,44 & 43.4\,/\,33.3\,/\,29.2 & 2.8\,/\,3.9\,/\,12.7 & 9\,/\,21\,/\,14\\
+SA & LOSO & 4.8\,/\,2.9\,/\,2.1 & 17.6\,/\,13.3\,/\,16.7 & 27.0\,/\,28.2\,/\,37.5 & 119\,/\,129\,/\,61 & 36.7\,/\,29.3\,/\,29.2 & 3.7\,/\,4.7\,/\,13.5 & 11\,/\,18\,/\,8\\
+\hline
+S0 & 5-fold & 5.4\,/\,3.2\,/\,1.7 & 17.6\,/\,7.8\,/\,13.3 & 21.0\,/\,23.2\,/\,37.5 & 95\,/\,108\,/\,60 & 38.6\,/\,29.1\,/\,25.8 & 2.0\,/\,3.0\,/\,11.2 & 9\,/\,25\,/\,15\\
+SA & 5-fold & 4.6\,/\,2.9\,/\,2.7 & 17.6\,/\,7.8\,/\,11.9 & 18.8\,/\,21.0\,/\,35.9 & 95\,/\,111\,/\,58 & 30.5\,/\,23.2\,/\,22.4 & 1.8\,/\,2.8\,/\,9.2 & 7\,/\,21\,/\,12\\
+\hline
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_threshold_sweep_loso.pdf}{\includegraphics[width=\linewidth]{figs/s1_threshold_sweep_loso.pdf}}{\fbox{figs/s1\_threshold\_sweep\_loso.pdf not found}}
+\caption{Development sample (S0 and SA trained on v1 and v2): from the detection to the screening threshold, cancer type held out (nested leave-one-site-out). In each held-out
+fold the acceptance threshold moves from $t_{\mathrm{det}}$ ($\lambda=0$) to $\max(t_{\mathrm{det}},t_{\mathrm{scr}})$
+($\lambda=1$); groups below $t_{\mathrm{det}}$ stay rejected. Solid: S0; dashed: SA; dots: the operating points of
+Table~\ref{tab:s1_decision_dev}. (a)~Decidable expert lesions not accepted. (b)~False groups accepted in tumour scans.
+(c)~Tumour-free scans with at least one accepted group.}
+\label{fig:s1_sweep_loso_dev}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_threshold_sweep_scan.pdf}{\includegraphics[width=\linewidth]{figs/s1_threshold_sweep_scan.pdf}}{\fbox{figs/s1\_threshold\_sweep\_scan.pdf not found}}
+\caption{As Fig.~\ref{fig:s1_sweep_loso_dev}, with every cancer type seen in training (nested 5-fold cross-validation by scan).}
+\label{fig:s1_sweep_scan_dev}
+\end{figure*}
+
+\begin{table}[t]
+\centering\small
+\caption{Prostate, held out: true candidates of missed and detected lesions vs false candidates (medians; computed with the
+26-feature model, before discrete location was removed).}
+\label{tab:s1_prostate}
+\setlength{\tabcolsep}{3pt}\footnotesize
+\begin{tabular}{lrrr}
+\hline
+ & \shortstack{Missed\\(true, $n$=30)} & \shortstack{Detected\\(true, $n$=62)} & \shortstack{False\\($n$=636)}\\
+\hline
+Score & 0.06 & 0.49 & 0.05\\
+Volume (ml) & 0.82 & 2.93 & 0.57\\
+Longest diameter (mm) & 16.0 & 29.6 & 14.5\\
+Elongation & 2.53 & 2.27 & 2.92\\
+Thickness (mm) & 6.3 & 10.2 & 6.0\\
+In gland / node core & 100\% & 95\% & 75\%\\
+\hline
+\end{tabular}
+\end{table}
+
+\paragraph{Learning curve.}
+Within each fold of the nested schemes, the training tumour scans were subsampled per site to 25, 50, 75 and 100\% (nested
+subsets, five repeats; the held-out folds were always complete), and the within-site AUC and the decision were recomputed
+(Fig.~\ref{fig:s1_lc}). The rule, stated before the run, read the gain per doubling of the training scans over 50--100\% under
+5-fold cross-validation: if its interval lay above zero in all three settings, the training data would be extended. Both
+versions met it (S0: 0.012 [0.008, 0.017], 0.013 [0.011, 0.017] and 0.027 [0.008, 0.043]; SA: 0.008 [0.002, 0.015], 0.004
+[0.001, 0.008] and 0.011 [0.003, 0.019] for BP, BP+VT and VT). The step from 75 to 100\% was nearly flat, so the projected
+gain at about 800 scans (S0 0.015--0.033, SA 0.005--0.013) was checked directly by the extension. Detection miss stayed near its
+target at every fraction, as the thresholds are set for it, and the screening miss fell with more data.
+
+\begin{figure*}[t]
+\centering
+\IfFileExists{figs/s1_learning_curve.pdf}{\includegraphics[width=\linewidth]{figs/s1_learning_curve.pdf}}{\fbox{figs/s1\_learning\_curve.pdf not found}}
+\caption{Learning curve on the development sample: mean within-site AUC (and SD over five repeats) against the number of
+training tumour scans per fold (log scale). (a,\,b)~Nested 5-fold cross-validation by scan; (c,\,d)~nested
+leave-one-site-out.}
+\label{fig:s1_lc}
+\end{figure*}
+
+\paragraph{Extension: development-sample models against the final models.}
+Table~\ref{tab:s1_ext} compares, pair by pair on the same candidates, the models trained on v1 and v2 with those trained on v1,
+v2 and v4. On the 340 development scans the extension raised the within-site AUC under 5-fold cross-validation in every
+setting, and with the site held out for S0 but not clearly for SA. The detection thresholds rose (S0, 5-fold: 0.063 to 0.193,
+fold medians), so fewer false groups were accepted in detection mode (2--8 points under 5-fold cross-validation) at a detection
+miss within about one point. With the site held out, SA+ missed 3--5 points more lesions than SA in screening mode. On v3, read
+after the final models were frozen, the gains in AUC were smaller and their intervals mostly included zero; SA+ lowered the
+screening miss under BP and VT by about 6 points; and the detection miss rose by 0.6--2.9 points, significantly for SA+ under
+BP+VT (6 lesions detected only by SA, none only by SA+; exact McNemar $p=0.031$). A check stated before this reading was
+triggered: SA+ under VT did not meet G2 (lower bound 5.5\%) where SA had (4.5\%), although their paired difference was not
+significant ($+3.3$ points [$-5.2$, 12.1]). The extension was kept, since SA+ is not the final model and S0+ met every gate S0
+had met.
+
+\begin{table*}[t]
+\centering\small
+\caption{Final against development-sample models, paired (extended minus original; median and 95\% interval of a scan
+bootstrap). Development: the 340 development scans, nested out of fold. v3: held-out sample, frozen models, thresholds for seen
+cancer types; differences in percentage points.}
+\label{tab:s1_ext}
+\setlength{\tabcolsep}{3pt}\footnotesize
+\begin{tabular}{llccc}
+\hline
+ & & BP & BP+VT & VT\\
+\hline
+S0+ $-$ S0 & AUC, development, 5-fold & 0.018 [0.003, 0.034] & 0.011 [0.001, 0.022] & 0.011 [$-$0.009, 0.037]\\
+ & AUC, development, LOSO & 0.021 [0.009, 0.034] & 0.010 [0.002, 0.020] & 0.007 [$-$0.016, 0.027]\\
+ & AUC, v3 & 0.004 [$-$0.013, 0.019] & 0.009 [$-$0.004, 0.021] & 0.007 [$-$0.017, 0.039]\\
+ & Detection miss, v3 & 1.7 [0.0, 3.9] & 2.1 [0.0, 5.3] & 1.9 [0.0, 3.9]\\
+ & Screening miss, v3 & 0.2 [$-$3.9, 4.5] & $-$1.8 [$-$6.7, 3.2] & 2.1 [$-$2.0, 6.6]\\
+ & Screening false acc., v3 & $-$0.1 [$-$1.5, 1.4] & $-$0.4 [$-$2.0, 1.0] & 2.4 [$-$8.6, 14.2]\\
+\hline
+SA+ $-$ SA & AUC, development, 5-fold & 0.019 [0.003, 0.035] & 0.014 [0.007, 0.023] & 0.028 [0.008, 0.057]\\
+ & AUC, development, LOSO & 0.007 [$-$0.006, 0.020] & 0.010 [$-$0.001, 0.020] & 0.020 [$-$0.003, 0.044]\\
+ & AUC, v3 & 0.016 [0.002, 0.030] & 0.004 [$-$0.007, 0.015] & $-$0.007 [$-$0.038, 0.021]\\
+ & Detection miss, v3 & 0.6 [$-$1.9, 2.8] & 2.9 [0.8, 5.4] & 1.4 [0.0, 3.5]\\
+ & Screening miss, v3 & $-$6.4 [$-$12.3, $-$1.1] & $-$2.8 [$-$8.5, 2.6] & $-$6.2 [$-$11.3, $-$1.4]\\
+ & Screening false acc., v3 & $-$0.5 [$-$1.3, 0.2] & 0.1 [$-$1.2, 1.5] & 3.3 [$-$5.2, 12.1]\\
+\hline
+\end{tabular}
+\end{table*}
 
 \section{Earlier stage-1 design: conditional probabilistic anatomical reasoning (superseded)}
 \label{sec:s1_old}
@@ -1374,8 +1580,8 @@ segmented expected organs untouched by tumor claims (computed when there are at 
 anatomy alone never excludes a scan, because dedicated protocols (for example breast MR) show little anatomy besides the
 host; a scan is \emph{excluded} only when $f\ge0.5$ and an image measure fails as well. A scan is also \emph{degraded} if its slice spacing exceeds $8$\,mm or the noise in a
 homogeneous reference tissue (paraspinal muscle on the common $5$\,mm grid, in-plane $1.5$\,mm; standard deviation in HU on
-CT, signal-to-noise ratio on MR) is beyond the $99$th (CT) or $1$st (MR) percentile of the expert datasets
-($76.6$\,HU and $1.64$). Excluded scans leave the cohort and are reported with their reason; degraded scans
+CT, signal-to-noise ratio on MR) is beyond the $99$th (CT) or $1$st (MR) percentile of expert TotalSegmentator scans (CT whose report category is ``no
+pathology'', $n=104$; MR, $n=73$; adults): $76.6$\,HU and $1.64$. Excluded scans leave the cohort and are reported with their reason; degraded scans
 are processed by host and tumor reasoning with image grounding switched off ($\Lambda=1$).
 
 %--------------------------------------------------------------------------------------------------------------------
@@ -1888,11 +2094,11 @@ Constant & Value & Source & Note\\
 Host weights & equal & design & $\mathcal{H}_C$ decides candidates only; roles attached after inference\\
 Envelope, lesion distance $\tau$ & $10$\,mm, $10$\,mm & design & tumor displacement; fixed in mm (not slice spacing)\\
 Mask confidence $\mu$ & $1$, $\tfrac12$, $0$ & design & feasible / anatomy violated / corrupt or impossible\\
-Organ checks (volume, side, span, contact) & $2v_{\max}$, $0.5v_{\min}$, $10$\,mm, span$\pm$(var$+1$) & KB & lower $\mu$; never remove\\
+Organ checks (volume, side, span, contact) & $2v_{\max}$, $0.5v_{\min}$, $10$\,mm, span$\pm$(var$+1$) & KB / expert & volume range from $K$; spans and variability measured on TotalSegmentator CT for 12 organs, else $K$ (var $1$); lower $\mu$; never remove\\
 Compatibility weights $\beta$ & fitted (choice model) & expert & testbed host cases incl.\ knowledge-base regions [to be refitted]\\
 Ridge penalties & $\tfrac12\|\beta\|^2$; $0.01\|\theta\|^2$ & design & host choice model; extent prior\\
 Host credible set & probability $\ge1-\alpha$ & design ($\alpha$) & smallest such set of candidates\\
-Knowledge-base region (unsegmented) & own span$\pm$(var$+\tfrac12$) levels & KB & sided, in body; out of view if $<50\%$ of span in scan\\
+Knowledge-base region (unsegmented) & own span$\pm$(var$+\tfrac12$) levels & KB / expert & spans as above; sided, in body; out of view if $<50\%$ of span in scan\\
 Organs outside $\mathcal{H}_C$ as candidates & $\mu_o=1$, span in view $\ge50\%$ & design & never a knowledge-base region\\
 Support levels $\ell$ & $2$ / $1$ / $0$ & design & ordinal: two agents $>$ one agent; each warning signal $-1$\\
 Error level $\alpha$ & $0.05$ & design & significance level of the existence test; sensitivity $\{0.01,0.10\}$\\
@@ -1908,7 +2114,7 @@ Sign thresholds (closed, open, patchy, elongated, deviation) & $1.42$, $5.27$, $
 Tables (strata, smoothing) & $\ge30$; $\kappa=0.2$ & expert & $\kappa$ by held-out likelihood over $\{0,\dots,5\}$; $n/(n+10)$ for reported $\Lambda$ only\\
 Common grid & $\sim5$\,mm through-plane & expert & thickening changes signs; small-lesion check\\
 Decision & Table~\ref{tab:decision} & design & a conflict gives uncertain\\
-Quality control & $f\ge0.25$, $0.5$; $8$\,mm; $76.6$\,HU, SNR $1.64$ & expert/design & noise percentiles of expert data\\
+Quality control & $f\ge0.25$, $0.5$; $8$\,mm; $76.6$\,HU, SNR $1.64$ & expert/design & noise percentiles of TotalSegmentator CT ($n=104$) and MR ($n=73$)\\
 \hline
 \end{tabular}
 \end{table*}

@@ -2,13 +2,16 @@
 Reads the nested out-of-fold decisions of s1_clf_decide_lesion.py (groups.csv, lesions.csv); no model is refit.
 Within each fold the acceptance threshold is t(lam) = t_det + lam * (max(t_det, t_scr) - t_det), lam in [0, 1], so every
 held-out fold keeps its own thresholds (nesting intact). Groups with S < t_det or all members explained stay rejected.
-Writes <ledger>/decision_s1/paper_figdata/threshold_sweep.csv and checks that lam = 0 / 1 reproduce dec_det / dec_scr."""
+Writes <ledger>/decision_s1/paper_figdata/threshold_sweep.csv and checks that lam = 0 / 1 reproduce dec_det / dec_scr.
+2 Dec 2026: S1_SWEEP_TAG=design4_wa reads the runs of the final models (S0+ / SA+, trained on v1 + v2 + v4) and writes
+paper_figdata_plus/threshold_sweep.csv; the default (design_wa) is unchanged."""
 import os, sys, numpy as np, pandas as pd
 L = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser('~/mnt/PanCIA_outputs/ledger/decision_s1')
-RUNS = [('S0', 'loso', 'clf_decide_lesion_noproto_nohost_noloc__design_wa'),
-        ('S0', 'scan', 'clf_decide_lesion_noproto_nohost_noloc_cvscan__design_wa'),
-        ('SA', 'loso', 'clf_decide_lesion_noloc_a__design_wa'),
-        ('SA', 'scan', 'clf_decide_lesion_noloc_a_cvscan__design_wa')]
+TAG = os.environ.get('S1_SWEEP_TAG', 'design_wa'); FD = 'paper_figdata' if TAG == 'design_wa' else 'paper_figdata_plus'
+RUNS = [('S0', 'loso', f'clf_decide_lesion_noproto_nohost_noloc__{TAG}'),
+        ('S0', 'scan', f'clf_decide_lesion_noproto_nohost_noloc_cvscan__{TAG}'),
+        ('SA', 'loso', f'clf_decide_lesion_noloc_a__{TAG}'),
+        ('SA', 'scan', f'clf_decide_lesion_noloc_a_cvscan__{TAG}')]
 LAM = np.round(np.linspace(0, 1, 41), 3)
 out = []
 for ver, sch, d in RUNS:
@@ -36,6 +39,6 @@ for ver, sch, d in RUNS:
             out.append(dict(version=ver, scheme=sch, mode=m, lam=lam, miss=miss, worst_site=ms.max(),
                             worst_site_name=ms.idxmax(), n_decidable=int(lm.sum()),
                             false_acc=100 * acc[F].mean(), tf_scans=tfs))
-o = pd.DataFrame(out); os.makedirs(f'{L}/paper_figdata', exist_ok=True)
-o.to_csv(f'{L}/paper_figdata/threshold_sweep.csv', index=False)
+o = pd.DataFrame(out); os.makedirs(f'{L}/{FD}', exist_ok=True)
+o.to_csv(f'{L}/{FD}/threshold_sweep.csv', index=False)
 print(o[o.lam.isin([0, 1])].round(1).to_string(index=False))

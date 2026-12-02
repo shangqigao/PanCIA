@@ -24,7 +24,14 @@ import s1_clf_validate as V       # noqa: E402
 import s1_clf_decide as CD        # noqa: E402
 
 GK = CD.GK; ALPHA = CD.ALPHA
-LD = os.path.join(Q.L, 'decision_s1', 'lesions')
+LD = os.path.join(Q.L, 'decision_s1', os.environ.get('S1_LESIONS', 'lesions'))   # 2 Dec: v4 extension uses lesions_d4
+# 2 Dec (v4 extension, cervix: several MR per patient): S1_GROUP_PATIENT=1 makes the 5-fold units patients (cervix images of one
+# patient share a fold); default off = units are scans, identical to every earlier run (one image per patient there).
+GROUP_PATIENT = os.environ.get('S1_GROUP_PATIENT', '') == '1'
+
+
+def scan_key(ds, case):
+    return ds + '/' + (case.split('_MR')[0] if (GROUP_PATIENT and ds == 'Cervix_Tumor_00') else case)
 
 
 def lesion_table(d, g, les, pairs):
@@ -45,7 +52,7 @@ def run(fset='noproto', cv='site'):
     import zlib
     d, X = Q.build(); d['expl'] = d.member == 'explained'; d['group'] = d.group.astype(str)
     # cv 'site': leave one site out (unseen cancer type); 'scan': 5 folds by scan, every site seen in training (seen cancer types)
-    d['unit'] = d.site if cv == 'site' else (d.ds + '/' + d.case).map(lambda c: zlib.crc32(c.encode()) % 5)
+    d['unit'] = d.site if cv == 'site' else pd.Series([zlib.crc32(scan_key(a, b).encode()) % 5 for a, b in zip(d.ds, d.case)], index=d.index)
     cols = V.sets(list(X.columns))[fset]; ntf = d[d.tumour_free][['ds', 'case']].drop_duplicates().shape[0]
     les = pd.read_csv(os.path.join(LD, 'lesions.csv')); les = les[les.note.isna() | (les.note == '')].copy()
     pairs = pd.read_csv(os.path.join(LD, 'pairs.csv')).drop_duplicates(['ds', 'case', 'mode', 'cid', 'lesion'])

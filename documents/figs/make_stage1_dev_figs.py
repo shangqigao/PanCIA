@@ -121,8 +121,8 @@ fig.tight_layout(); fig.savefig(O+'s1_lesions.pdf',bbox_inches='tight'); fig.sav
 print(pd.DataFrame(M,index=sites,columns=modes).round(1)); print(N.T)
 
 # ---------- Fig 5: S0 vs SA (two versions)
-G={'loso':{'BP':(-0.010,-0.028,0.014),'BP+VT':(-0.014,-0.028,-0.003),'VT':(-0.035,-0.063,-0.008)},
-   'scan':{'BP':(0.011,-0.003,0.025),'BP+VT':(0.010,-0.002,0.022),'VT':(0.003,-0.030,0.037)}}  # wa_summary.txt, indomain_summary.txt
+_g=pd.read_csv(D+'versions_gain.csv'); _g=_g[_g.subset=='all']   # 2 Dec: raw out-of-fold probabilities in both schemes (s1_paper_versions_data.py)
+G={sc:{r['mode']:(r['median'],r['lo'],r['hi']) for _,r in _g[_g.scheme==sc].iterrows()} for sc in ('loso','scan')}
 SCH={'loso':('Leave one site out\n(unseen cancer types)','#b03a2e'),'scan':('5-fold by scan\n(seen cancer types)','#2c6e9b')}
 v=pd.read_csv(D+'versions_site_auc.csv'); v['d']=v.SA-v.S0
 fig=plt.figure(figsize=(7.0,2.75)); gs=fig.add_gridspec(1,2,width_ratios=[0.8,1.5],wspace=0.55)
@@ -196,3 +196,69 @@ for sch,fn,xl in [('loso','s1_threshold_sweep_loso','leave one site out'),('scan
     h=[Line2D([],[],color=MC[m],lw=1.6,label=m) for m in ['BP','BP+VT','VT']]+[Line2D([],[],color=INK,ls=ls,lw=1.2,label=lab) for _,ls,lab in VS]
     fig.legend(handles=h,loc='lower center',ncol=5,frameon=False,fontsize=6.5,bbox_to_anchor=(0.5,-0.02))
     fig.tight_layout(rect=(0,0.06,1,1)); fig.savefig(O+fn+'.pdf',bbox_inches='tight'); fig.savefig(O+fn+'.png',dpi=200,bbox_inches='tight'); plt.close(fig)
+
+# ===================== Final models S0+ / SA+ (trained on v1 + v2 + v4; 2 Dec 2026) =====================
+# data: knowledge_base/scripts/stage1/s1_paper_final.py, s1_paper_sweep_data.py (S1_SWEEP_TAG=design4_wa), s1_learning_curve.py
+DP=L+'paper_figdata_plus/'
+if os.path.exists(DP+'threshold_sweep.csv'):
+    sw=pd.read_csv(DP+'threshold_sweep.csv')
+    VS=[('S0','-','S0+ (geometry + graph)'),('SA',(0,(4,2)),'SA+ (S0+ + appearance)')]
+    for sch,fn,xl in [('loso','s1_threshold_sweep_loso_plus','leave one site out'),('scan','s1_threshold_sweep_scan_plus','5-fold cross-validation by patient')]:
+        fig,axs=plt.subplots(1,3,figsize=(7.0,2.45))
+        for ax,(col,tt) in zip(axs,PAN):
+            for ver,ls,_ in VS:
+                for m in ['BP','BP+VT','VT']:
+                    r=sw[(sw.version==ver)&(sw.scheme==sch)&(sw['mode']==m)].sort_values('lam')
+                    ax.plot(r.lam,r[col],color=MC[m],ls=ls,lw=1.4)
+                    ax.scatter([0,1],[r[col].iloc[0],r[col].iloc[-1]],s=14,color=MC[m],zorder=3,edgecolor='white',lw=0.5)
+            ax.set_xlim(-0.04,1.04); ax.set_xticks([0,0.5,1]); ax.set_xticklabels(['$t_{\\mathrm{det}}$','0.5','$t_{\\mathrm{scr}}$'])
+            ax.set_ylim(0,YMAX[col]); ax.grid(axis='y',color='#eceef1',lw=0.5); ax.set_axisbelow(True)
+            ax.set_title(tt,loc='left',fontsize=7.5)
+            if col=='miss': ax.axhline(5,color=GREY,lw=0.6,ls=(0,(3,2))); ax.text(0.62,2.0,'5% target',fontsize=6,color=GREY)
+            if col=='false_acc': ax.axhline(5,color=GREY,lw=0.6,ls=(0,(3,2))); ax.text(0.02,2.0,'5% target',fontsize=6,color=GREY)
+        axs[1].set_xlabel(f'Acceptance threshold, from detection ($\\lambda=0$) to screening ($\\lambda=1$); nested {xl}')
+        h=[Line2D([],[],color=MC[m],lw=1.6,label=m) for m in ['BP','BP+VT','VT']]+[Line2D([],[],color=INK,ls=ls,lw=1.2,label=lab) for _,ls,lab in VS]
+        fig.legend(handles=h,loc='lower center',ncol=5,frameon=False,fontsize=6.5,bbox_to_anchor=(0.5,-0.02))
+        fig.tight_layout(rect=(0,0.06,1,1)); fig.savefig(O+fn+'.pdf',bbox_inches='tight'); fig.savefig(O+fn+'.png',dpi=200,bbox_inches='tight'); plt.close(fig)
+if os.path.exists(DP+'lesions_S0_loso.csv'):
+    l=pd.read_csv(DP+'lesions_S0_loso.csv')
+    for c in ['measurable','agent_hit','decidable','det_acc','scr_acc']: l[c]=l[c].astype(str)=='True'
+    l['c']=l.apply(cat,axis=1); nl=l[l['mode']=='BP'].shape[0]
+    fig,(a1,a2)=plt.subplots(1,2,figsize=(7.0,2.8),gridspec_kw=dict(width_ratios=[1.0,1.15]))
+    left=np.zeros(3)
+    for k,col in zip(cats,cc):
+        v=np.array([(l[l['mode']==m].c==k).sum() for m in modes])
+        a1.barh(range(3)[::-1],v,left=left,color=col,edgecolor='white',lw=0.6,label=k)
+        for i,(vv,ll) in enumerate(zip(v,left)):
+            if vv>=150: a1.text(ll+vv/2,2-i,str(vv),ha='center',va='center',fontsize=6.3,color='white' if k in cats[:2] else INK)
+        left+=v
+    a1.set_yticks(range(3)[::-1]); a1.set_yticklabels(modes); a1.set_xlabel(f'Expert lesions (n = {nl:,}), detection threshold')
+    a1.legend(frameon=False,fontsize=6.2,ncol=2,loc='upper center',bbox_to_anchor=(0.5,-0.3))
+    a1.set_title('a  What happens to each expert lesion',loc='left',fontsize=7.5)
+    d=l[l.decidable]
+    M=np.array([[(~d[(d.site==s)&(d['mode']==m)].det_acc).mean()*100 for m in modes] for s in sites])
+    N=np.array([[len(d[(d.site==s)&(d['mode']==m)]) for m in modes] for s in sites])
+    cmr=matplotlib.colors.LinearSegmentedColormap.from_list('r',['#f7f8fa','#f2c6bf','#c0392b'])
+    a2.imshow(M.T,cmap=cmr,vmin=0,vmax=50,aspect='auto')
+    for i in range(len(sites)):
+        for j in range(3):
+            a2.text(i,j,('<1' if 0<M[i,j]<1 else f'{M[i,j]:.0f}') if N[i,j] else '–',ha='center',va='center',fontsize=6.6,color='white' if M[i,j]>35 else INK)
+    a2.set_xticks(range(len(sites))); a2.set_xticklabels([SN[s] for s in sites],rotation=40,ha='right')
+    a2.set_yticks(range(3)); a2.set_yticklabels(modes)
+    for s in a2.spines.values(): s.set_visible(False)
+    a2.set_title('b  Missed decidable lesions (%), held-out site',loc='left',fontsize=7.5); a2.tick_params(length=0)
+    fig.tight_layout(); fig.savefig(O+'s1_lesions_plus.pdf',bbox_inches='tight'); fig.savefig(O+'s1_lesions_plus.png',dpi=200,bbox_inches='tight'); plt.close(fig)
+    print('S0+ LOSO miss by site\n', pd.DataFrame(M,index=sites,columns=modes).round(1))
+LC=L+'learning_curve/auc_runs.csv'
+if os.path.exists(LC):
+    a=pd.read_csv(LC); s=a.groupby(['version','scheme','mode','frac']).agg(n=('n_train','mean'),m=('auc','mean'),sd=('auc','std')).reset_index()
+    fig,axs=plt.subplots(1,4,figsize=(7.0,2.2),sharey=True)
+    for ax,(ver,sch,tt) in zip(axs,[('S0','scan','a  S0, 5-fold by scan'),('SA','scan','b  SA, 5-fold by scan'),('S0','site','c  S0, site held out'),('SA','site','d  SA, site held out')]):
+        for m in ['BP','BP+VT','VT']:
+            r=s[(s.version==ver)&(s.scheme==sch)&(s['mode']==m)].sort_values('frac')
+            ax.errorbar(r.n,r.m,yerr=r.sd.fillna(0),color=MC[m],lw=1.3,marker='o',ms=3,capsize=1.5,elinewidth=0.6,label=m)
+        ax.set_xscale('log',base=2); ax.set_xticks([75,150,300]); ax.set_xticklabels(['75','150','300'])
+        ax.grid(axis='y',color='#eceef1',lw=0.5); ax.set_axisbelow(True); ax.set_title(tt,loc='left',fontsize=7.2)
+    axs[0].set_ylabel('Within-site AUC'); axs[1].set_xlabel('Training tumour scans (development sample, log scale)',fontsize=7,x=1.1)
+    fig.legend(handles=[Line2D([],[],color=MC[m],lw=1.4,marker='o',ms=3,label=m) for m in ['BP','BP+VT','VT']],loc='lower center',ncol=3,frameon=False,fontsize=6.5,bbox_to_anchor=(0.5,-0.04))
+    fig.tight_layout(rect=(0,0.07,1,1)); fig.savefig(O+'s1_learning_curve.pdf',bbox_inches='tight'); fig.savefig(O+'s1_learning_curve.png',dpi=200,bbox_inches='tight'); plt.close(fig)

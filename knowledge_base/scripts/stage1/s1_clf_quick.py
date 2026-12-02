@@ -55,8 +55,12 @@ def auc(y, s):
     r = rankdata(s); return float((r[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0))
 
 
-def build(graph=None, aug='augment_e2j'):
+AUG = os.environ.get('S1_AUG', 'augment_e2j')                          # 2 Dec: candidate-feature folder (v4 extension: augment_d4)
+
+
+def build(graph=None, aug=None):
     """graph: step-4g csv (default GRAPH); aug: augmentation folder with real.csv / real_tf.csv (1 Dec: both overridable for extra samples)"""
+    aug = aug or AUG
     d = pd.read_csv(os.path.join(L, 'graph_v3', graph or GRAPH), low_memory=False); d = d[d.note.isna() | (d.note == '')].copy()
     f = pd.concat([pd.read_csv(os.path.join(L, 'decision_s1', aug, x), low_memory=False) for x in ('real.csv', 'real_tf.csv')
                    if os.path.exists(os.path.join(L, 'decision_s1', aug, x))])

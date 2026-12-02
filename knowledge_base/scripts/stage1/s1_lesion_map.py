@@ -4,7 +4,9 @@ Per scan: lesions = 26-connected components of the expert tumour label (all size
 definition as step 4g: in-plane Feret diameter on the acquisition plane) and measurability (>= max(10 mm, 2 x slice spacing)).
 Per mode (BP, VT, BP+VT; candidates = 26-connected components of the raw agent mask, numbered exactly as in 4g): every
 (candidate, lesion) pair with overlapping voxels.
-Output: ledger/decision_s1/lesions/{lesions.csv, pairs.csv} (resumable by scan). Usage: python s1_lesion_map.py [--budget 150]"""
+Output: ledger/decision_s1/lesions/{lesions.csv, pairs.csv} (resumable by scan). Usage: python s1_lesion_map.py [--budget 150]
+1 Dec 2026 (v3 gate, claude/stage1_freeze_and_v3_plan_2026-12-01.md): --jobs / --od select another job list and output folder
+(v3: --jobs jobs_v3_tumour.csv --od lesions_v3, only after the frozen versions are saved); defaults unchanged."""
 import os, sys, csv, time, argparse
 for _v in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
     os.environ.setdefault(_v, '1')
@@ -47,9 +49,11 @@ def one(ds, case):
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('--budget', type=float, default=1e9); ap.add_argument('--only', default=''); a = ap.parse_args()
-    os.makedirs(OD, exist_ok=True)
-    J = pd.concat([pd.read_csv(os.path.join(paths.ledger_dir(), 'evidence_screen', f)) for f in ('jobs.csv', 'jobs_v2.csv')]).drop_duplicates(['ds', 'case'])
+    ap = argparse.ArgumentParser(); ap.add_argument('--budget', type=float, default=1e9); ap.add_argument('--only', default='')
+    ap.add_argument('--jobs', default='jobs.csv,jobs_v2.csv'); ap.add_argument('--od', default='lesions'); a = ap.parse_args()
+    global OD
+    OD = os.path.join(paths.ledger_dir(), 'decision_s1', a.od); os.makedirs(OD, exist_ok=True)
+    J = pd.concat([pd.read_csv(os.path.join(paths.ledger_dir(), 'evidence_screen', f)) for f in a.jobs.split(',')]).drop_duplicates(['ds', 'case'])
     J = J[J.tumour_free.astype(str) != 'True']; J['case'] = J.case.astype(str)
     if a.only: J = J[(J.ds + '/' + J.case).isin(a.only.split(','))]
     lf, pf = os.path.join(OD, 'lesions.csv'), os.path.join(OD, 'pairs.csv')
