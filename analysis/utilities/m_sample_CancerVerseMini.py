@@ -4,13 +4,16 @@
 Groups (patient level, from the released metadata CSV):
   tumor  : patients with at least one scan where has_tumor_annotation == 1;
            one annotated scan is drawn per patient.
-  normal : patients whose scans all have has_tumor_annotation == 0 AND no
-           icd10_code on any scan; one scan is drawn per patient.
-Patients with an annotation-less scan but an ICD-10 code are in neither group.
+  normal : patients whose scans all have has_tumor_annotation == 0, no
+           icd10_code on any scan AND report_clean == 1 on every scan;
+           one scan is drawn per patient.
+           report_clean comes from m_add_CancerVerse_report_clean.py.
+Patients without an annotation who fail the code or report test are in neither group.
 Patients with a blank has_tumor_annotation on any scan are excluded.
 
-"normal" means: no tumour mask for the 13 annotated cancer types and no ICD-10
-code in the metadata. It does not prove the scan is free of benign lesions.
+"normal" means: no tumour mask for the 13 annotated cancer types, no ICD-10
+code, and no sign of a tumour in any radiology report of the patient (simple
+cysts are allowed). It is not pathology-verified.
 
 The sex column is never read for sampling (project rule); it is only carried
 through unchanged in the output metadata.
@@ -34,6 +37,7 @@ COL_ID = "CancerVerse ID"
 COL_PID = "Patient ID"
 COL_ICD = "icd10_code"
 COL_ANN = "has_tumor_annotation"
+COL_CLEAN = "report_clean"
 COL_PHASE = "phase"
 
 
@@ -86,9 +90,9 @@ def main():
         lines.append(s)
 
     df = pd.read_csv(a.metadata, dtype=str, keep_default_na=False)
-    for c in (COL_ID, COL_PID, COL_ICD, COL_ANN):
+    for c in (COL_ID, COL_PID, COL_ICD, COL_ANN, COL_CLEAN):
         if c not in df.columns:
-            sys.exit(f"missing column: {c}")
+            sys.exit(f"missing column: {c}" + (" (run m_add_CancerVerse_report_clean.py first)" if c == COL_CLEAN else ""))
     if df[COL_ID].duplicated().any():
         sys.exit("duplicate CancerVerse IDs in metadata")
     bad = ~df[COL_ANN].isin(["0", "1", ""])
@@ -104,12 +108,17 @@ def main():
     log(f"patients dropped for a blank {COL_ANN}: {len(blank_pids)}")
     df["_ann"] = df[COL_ANN] == "1"
     df["_icd"] = df[COL_ICD].str.strip() != ""
-    g = df.groupby(COL_PID).agg(any_ann=("_ann", "any"), any_icd=("_icd", "any"))
+    bad = ~df[COL_CLEAN].isin(["0", "1"])
+    if bad.any():
+        sys.exit(f"unexpected {COL_CLEAN} values: {sorted(df.loc[bad, COL_CLEAN].unique())}")
+    df["_clean"] = df[COL_CLEAN] == "1"
+    g = df.groupby(COL_PID).agg(any_ann=("_ann", "any"), any_icd=("_icd", "any"), all_clean=("_clean", "all"))
     tumor_pids = set(g.index[g.any_ann])
-    normal_pids = set(g.index[~g.any_ann & ~g.any_icd])
+    normal_pids = set(g.index[~g.any_ann & ~g.any_icd & g.all_clean])
     log(f"patients with an annotation: {len(tumor_pids)}")
-    log(f"patients with no annotation and no ICD-10 code: {len(normal_pids)}")
-    log(f"patients with no annotation but an ICD-10 code (unused): {int((~g.any_ann & g.any_icd).sum())}")
+    log(f"patients with no annotation: {int((~g.any_ann).sum())}")
+    log(f"  ... and no ICD-10 code: {int((~g.any_ann & ~g.any_icd).sum())}")
+    log(f"  ... and every report clean (tumour-free pool): {len(normal_pids)}")
 
     # Eligible scans.
     tumor_df = df[df[COL_PID].isin(tumor_pids) & df["_ann"]]
@@ -130,7 +139,7 @@ def main():
     tumor_ids = draw(tumor_df, tp, a.n_tumor, a.seed)
     normal_ids = draw(normal_df, npid, a.n_normal, a.seed + 1)
 
-    out = df[df[COL_ID].isin(tumor_ids + normal_ids)].drop(columns=["_ann", "_icd"]).copy()
+    out = df[df[COL_ID].isin(tumor_ids + normal_ids)].drop(columns=["_ann", "_icd", "_clean"]).copy()
     out["group"] = np.where(out[COL_ID].isin(tumor_ids), "tumor", "normal")
     out = out.sort_values(COL_ID)
     assert len(out) == a.n_tumor + a.n_normal
@@ -138,6 +147,7 @@ def main():
     assert (out.loc[out.group == "tumor", COL_ANN] == "1").all()
     assert (out.loc[out.group == "normal", COL_ANN] == "0").all()
     assert (out.loc[out.group == "normal", COL_ICD].str.strip() == "").all()
+    assert (out.loc[out.group == "normal", COL_CLEAN] == "1").all()
 
     log(f"seed {a.seed}; sampled tumor {len(tumor_ids)}, normal {len(normal_ids)}, total {len(out)}")
     if COL_PHASE in out.columns:
