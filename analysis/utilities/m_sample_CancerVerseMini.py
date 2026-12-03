@@ -9,6 +9,9 @@ Groups (patient level, from the released metadata CSV):
            one scan is drawn per patient.
            report_clean comes from m_add_CancerVerse_report_clean.py.
 Patients without an annotation who fail the code or report test are in neither group.
+
+Default sizes (1:1): every eligible tumour-free patient is used, and the same
+number of tumour patients is drawn. --n-normal and --n-tumor override this.
 Patients with a blank has_tumor_annotation on any scan are excluded.
 
 "normal" means: no tumour mask for the 13 annotated cancer types, no ICD-10
@@ -48,8 +51,8 @@ def parse_args():
                    help="folder holding the CV_xxxxxxxx case folders")
     p.add_argument("--out-root", default="/data/hdd1/PanCancer/CancerVerseMini",
                    help="cases go to <out-root>/CancerVerseMini/, metadata and report to <out-root>/")
-    p.add_argument("--n-tumor", type=int, default=2400)
-    p.add_argument("--n-normal", type=int, default=1200)
+    p.add_argument("--n-normal", type=int, default=None, help="default: every eligible tumour-free patient")
+    p.add_argument("--n-tumor", type=int, default=None, help="default: the size of the tumour-free group")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--mode", choices=["symlink", "copy"], default="symlink")
     p.add_argument("--execute", action="store_true", help="write files (default: dry run)")
@@ -131,6 +134,10 @@ def main():
         tumor_df = tumor_df[[on_disk(data_root, i, True) for i in tumor_df[COL_ID]]]
         normal_df = normal_df[[on_disk(data_root, i, False) for i in normal_df[COL_ID]]]
     tp, npid = set(tumor_df[COL_PID]), set(normal_df[COL_PID])
+    if a.n_normal is None:
+        a.n_normal = len(npid)
+    if a.n_tumor is None:
+        a.n_tumor = a.n_normal
     log(f"eligible tumor: {len(tumor_df)} scans / {len(tp)} patients (need {a.n_tumor})")
     log(f"eligible normal: {len(normal_df)} scans / {len(npid)} patients (need {a.n_normal})")
     if len(tp) < a.n_tumor or len(npid) < a.n_normal:

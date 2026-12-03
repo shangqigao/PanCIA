@@ -472,7 +472,7 @@ the lesion is flagged and its stage-1 extent is kept. The stage-1 decision is no
 \begin{table}[htbp]
     \centering
     \caption{Development and validation datasets by imaging modality.
-    AbdomenAtlas 2.0, CancerVerse, and MerlinPlus counts include only scans
+    AbdomenAtlas 2.0 and MerlinPlus counts include only scans
     with tumor annotations. Cancer-type counts are shown where provided.}
     \label{tab:development_validation_datasets}
     \begin{tabular}{lrrrr}
@@ -486,15 +486,17 @@ the lesion is flagged and its stage-1 extent is kept. The stage-1 decision is no
         \midrule
         \multicolumn{5}{l}{\textit{Validation}} \\
         CPTAC                      &  3 &    358 &   210 &    34/568 \\
-        CancerVerse                & 13 &  24,422 &     0 &  14,781/24,422 \\
+        CancerVerseMini$^{b}$      & 13 &   3,600 &     0 &  1,200/3,600 \\
         MerlinPlus                 &  9 &    881 &     0 &    0/881 \\
         ODELIA                  &  1 &    0 &     4,514&    1,548/4,514\\
-        \textbf{Validation total}  &    & \textbf{25,661} & \textbf{4,724} & \textbf{16,363/30,385} \\
+        \textbf{Validation total}  &    & \textbf{4,839} & \textbf{4,724} & \textbf{2,782/9,563} \\
         \bottomrule
     \end{tabular}
 
     \smallskip
-    {\footnotesize $^{a}$R2Seg is a collection of public tumor segmentation datasets, including six cancer types in CT and five in MR.}
+    {\footnotesize $^{a}$R2Seg is a collection of public tumor segmentation datasets, including six cancer types in CT and five in MR.
+
+    $^{b}$CancerVerseMini is a patient-level sample of CancerVerse (24,422 CT scans), one scan per patient: 2,400 scans with an expert tumor annotation and 1,200 tumor-free scans. A patient is tumor-free when no scan has a tumor annotation or an ICD-10 neoplasm code and no radiology report describes a tumor, a suspicious or indeterminate lesion, or a history of cancer.}
 \end{table}
 
 We use the public TCGA radiology collections of The Cancer Imaging Archive (TCIA). The cohort contains 3{,}291
