@@ -5,13 +5,13 @@
 #SBATCH -o log.%x.job_%j
 #SBATCH --nodes=1
 ##SBATCH --cpus-per-task=32
-#SBATCH --time=0-36:00:00
-##SBATCH --time=0-00:10:00
+##SBATCH --time=0-36:00:00
+#SBATCH --time=0-00:10:00
 ##SBATCH -p cclake
 ##SBATCH -p cclake-himem
 #SBATCH -p ampere
 #SBATCH --gres=gpu:1
-##SBATCH --qos=intr
+#SBATCH --qos=intr
 
 ## activate environment
 source ~/.bashrc
@@ -35,10 +35,10 @@ stdbuf -oL -eL echo "Starting job at $(date)"
 
 #----------------Endometriosis--------------------
 # radiology exclusion and inclusion
-# data_dir="/home/sg2162/rds/rds-ge-sow2-imaging-MRNJucHuBik"
-# save_dir="/home/sg2162/rds/hpc-work/Experiments/radiomics"
-# extract_dir="/home/sg2162/rds/rds-ge-sow2-imaging-MRNJucHuBik/PanCancer/OV04_endometriosis"
-# csv_path="/home/sg2162/rds/hpc-work/Experiments/clinical/OV04_endometriosis_has_radiology.csv"
+data_dir="/home/sg2162/rds/rds-ge-sow2-imaging-MRNJucHuBik"
+save_dir="/home/sg2162/rds/hpc-work/Experiments/radiomics"
+extract_dir="/home/sg2162/rds/rds-ge-sow2-imaging-MRNJucHuBik/PanCancer/OV04_endometriosis"
+csv_path="/home/sg2162/rds/hpc-work/Experiments/clinical/OV04_endometriosis_has_radiology.csv"
 
 # python analysis/a01_data_preprocessiong/m_inclusion_exclusion.py \
 #             --data_dir $data_dir \
@@ -55,11 +55,17 @@ stdbuf -oL -eL echo "Starting job at $(date)"
 #             --series $series \
 #             --dataset OV04_endometriosis
 
+# map nifti to seris meta
+python analysis/utilities/m_map_series_csv_to_nifti.py \
+            --nifti_json "${save_dir}/OV04_endometriosis_included_nifti.json" \
+            --csv_path "${data_dir}/OV04/OV04seriesDetails.csv" \
+            --save_dir "${save_dir}/../clinical" \
+            --dataset OV04_endometriosis
 
 # Endometrioma segmentation
-radiology="/home/sg2162/rds/hpc-work/Experiments/radiomics/OV04_endometriosis_included_nifti.json"
-save_dir="/home/sg2162/rds/rds-ge-sow2-imaging-MRNJucHuBik/PanCancer/OV04_endometriosis_Seg"
-srun python analysis/a02_tumor_segmentation/m_endometrioma_segmentation.py \
-            --radiology $radiology \
-            --dataset OV04_endometriosis \
-            --save_dir $save_dir
+# radiology="/home/sg2162/rds/hpc-work/Experiments/radiomics/OV04_endometriosis_included_nifti.json"
+# save_dir="/home/sg2162/rds/rds-ge-sow2-imaging-MRNJucHuBik/PanCancer/OV04_endometriosis_Seg"
+# srun python analysis/a02_tumor_segmentation/m_endometrioma_segmentation.py \
+#             --radiology $radiology \
+#             --dataset OV04_endometriosis \
+#             --save_dir $save_dir
