@@ -56,11 +56,17 @@ csv_path="/home/sg2162/rds/hpc-work/Experiments/clinical/OV04_endometriosis_has_
 #             --dataset OV04_endometriosis
 
 # map nifti to seris meta
-python analysis/utilities/m_map_series_csv_to_nifti.py \
-            --nifti_json "${save_dir}/OV04_endometriosis_included_nifti.json" \
-            --csv_path "${data_dir}/OV04/OV04seriesDetails.csv" \
-            --save_dir "${save_dir}/../clinical" \
-            --dataset OV04_endometriosis
+# python analysis/utilities/m_map_series_csv_to_nifti.py \
+#             --nifti_json "${save_dir}/OV04_endometriosis_included_nifti.json" \
+#             --csv_path "${data_dir}/OV04/OV04seriesDetails.csv" \
+#             --save_dir "${save_dir}/../clinical" \
+#             --dataset OV04_endometriosis
+
+python analysis/utilities/m_extract_dicom_metadata.py \
+    --nifti_json "${save_dir}/OV04_endometriosis_included_nifti.json" \
+    --dataset OV04_endometriosis \
+    --save_dir "${save_dir}/../clinical" \
+    --path_replace PanCancer/OV04_endometriosis_NIFTI OV04
 
 # Endometrioma segmentation
 # radiology="/home/sg2162/rds/hpc-work/Experiments/radiomics/OV04_endometriosis_included_nifti.json"
