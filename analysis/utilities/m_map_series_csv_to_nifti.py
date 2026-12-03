@@ -196,13 +196,37 @@ if __name__ == "__main__":
             )
 
     candidates_by_key = csv.groupby(join_cols, sort=False).indices
+    csv_patients = set(csv[join_cols[0]])
+    csv_studies = set(zip(csv[join_cols[0]], csv[join_cols[1]]))
+    study_descs = {}
+    if tie_cols["description"]:
+        for patient, study, desc in zip(
+            csv[join_cols[0]], csv[join_cols[1]], csv[tie_cols["description"]]
+        ):
+            study_descs.setdefault((patient, study), set()).add(sanitise(desc))
+    n_description_in_study = 0
+    n_unmatched_series_by_modality = {}
     chosen, statuses, n_candidates = [], [], []
     for _, row in nifti.iterrows():
         key = tuple(row[name] for name in KEY_NAMES)
-        candidates = list(candidates_by_key.get(key, [])) if None not in key else []
+        parsed = not any(pd.isna(k) for k in key)
+        candidates = list(candidates_by_key.get(key, [])) if parsed else []
         index, status = choose_csv_row(
             row, candidates, csv, tie_cols["modality"], tie_cols["description"]
         )
+        if status == "unmatched" and parsed:
+            # say at which level the keys stop agreeing with the CSV
+            if key[0] not in csv_patients:
+                status = "unmatched_patient"
+            elif key[:2] not in csv_studies:
+                status = "unmatched_study"
+            else:
+                status = "unmatched_series"
+                n_unmatched_series_by_modality[row["_modality"]] = (
+                    n_unmatched_series_by_modality.get(row["_modality"], 0) + 1
+                )
+                if row["_desc"] in study_descs.get(key[:2], ()):
+                    n_description_in_study += 1
         chosen.append(-1 if index is None else index)
         statuses.append(status)
         n_candidates.append(len(candidates))
@@ -228,6 +252,11 @@ if __name__ == "__main__":
     for status in ("included", "excluded"):
         counts = merged.loc[merged["nifti_status"] == status, "match_status"]
         logger.info("%s nifti: %d, %s", status, len(counts), counts.value_counts().to_dict())
+    logger.info(
+        "unmatched_series by modality: %s; of these, %d have their folder "
+        "description present in the same CSV study under another SeriesNumber",
+        n_unmatched_series_by_modality, n_description_in_study,
+    )
     n_unparsed = int(nifti[KEY_NAMES].isna().any(axis=1).sum())
     logger.info("NIfTI paths whose keys could not be parsed: %d", n_unparsed)
     logger.info("CSV rows with usable keys: %d", len(csv))
