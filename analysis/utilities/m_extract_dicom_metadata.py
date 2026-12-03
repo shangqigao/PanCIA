@@ -7,6 +7,9 @@ Two sources are supported:
   headers are read straight from the archive; nothing is extracted. The study
   folder is the NIfTI path component named like an archive
   (e.g. ``9723_04053_QL3446A_CT``), the series is the path below it.
+* ``--path_replace OLD NEW`` (same, without searching): OLD is replaced by NEW
+  in the NIfTI path and ``<study folder>.tar`` is expected at that place, e.g.
+  ``--path_replace PanCancer/OV04_endometriosis_NIFTI OV04``.
 * default: the extracted series folder, found by reversing the path rule of
   m_dicom2nii.py: ``/<dataset>_NIFTI/`` -> ``/<dataset>/``.
 
@@ -183,6 +186,21 @@ def read_tar(tar_path, series_dirs, all_files):
     return list(records.values())
 
 
+def locate_by_replace(nifti_path, old, new, cache):
+    """Return (tar path, series path components) after replacing old by new."""
+    nifti_path = str(nifti_path)
+    if old not in nifti_path:
+        return None, None
+    parts = pathlib.PurePosixPath(nifti_path.replace(old, new, 1)).parent.parts
+    for i in range(len(parts) - 1, 0, -1):
+        tar_path = str(pathlib.PurePosixPath(*parts[:i + 1])) + ".tar"
+        if tar_path not in cache:
+            cache[tar_path] = pathlib.Path(tar_path).is_file()
+        if cache[tar_path]:
+            return tar_path, tuple(parts[i + 1:])
+    return None, None
+
+
 def locate_in_tar(nifti_path, tar_index):
     """Return (tar path, series path components) for a NIfTI, or (None, None)."""
     parts = pathlib.PurePosixPath(str(nifti_path)).parent.parts
@@ -228,6 +246,9 @@ if __name__ == "__main__":
     parser.add_argument('--tar_dir', default=None, type=str,
                         help="Folder searched recursively for <study folder>.tar; "
                              "headers are read from the archives without extracting")
+    parser.add_argument('--path_replace', nargs=2, metavar=("OLD", "NEW"), default=None,
+                        help="Replace OLD by NEW in the NIfTI path to get the folder "
+                             "holding <study folder>.tar")
     parser.add_argument('--all_files', action='store_true',
                         help="Read every DICOM file of a series instead of the first")
     parser.add_argument('--n_jobs', default=32, type=int)
@@ -245,6 +266,8 @@ if __name__ == "__main__":
             tar_index[tar_path.stem] = str(tar_path)
         logger.info("Found %d tar archives under %s", len(tar_index), args.tar_dir)
 
+    use_tar = args.tar_dir is not None or args.path_replace is not None
+    exists_cache = {}
     rows = []
     tar_jobs = {}
     for status, key in (("included", "included nifti"), ("excluded", "excluded nifti")):
@@ -252,8 +275,13 @@ if __name__ == "__main__":
             nifti_dir = str(pathlib.PurePosixPath(nifti_path).parent)
             row = {"nifti_path": nifti_path, "nifti_status": status}
             row.update(parse_nifti_path(nifti_path))
-            if args.tar_dir is not None:
-                tar_path, series_parts = locate_in_tar(nifti_path, tar_index)
+            if use_tar:
+                if args.path_replace is not None:
+                    tar_path, series_parts = locate_by_replace(
+                        nifti_path, args.path_replace[0], args.path_replace[1], exists_cache
+                    )
+                else:
+                    tar_path, series_parts = locate_in_tar(nifti_path, tar_index)
                 if tar_path is None or not series_parts:
                     row["dicom_dir"] = None
                 else:
@@ -268,7 +296,7 @@ if __name__ == "__main__":
             rows.append(row)
     nifti = pd.DataFrame(rows)
 
-    if args.tar_dir is not None:
+    if use_tar:
         logger.info("%d nifti in %d archives", len(nifti), len(tar_jobs))
         jobs = [
             joblib.delayed(read_tar)(tar_path, series_dirs, args.all_files)
