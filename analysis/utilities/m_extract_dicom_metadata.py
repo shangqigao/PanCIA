@@ -210,29 +210,81 @@ def locate_in_tar(nifti_path, tar_index):
     return None, None
 
 
-def add_timeline(table):
-    """Add study_date and each patient's study order and days from baseline."""
-    study_date = pd.Series("", index=table.index)
-    date_source = pd.Series("", index=table.index)
+def to_yyyymmdd(values):
+    """Dates as YYYYMMDD strings ('' when missing or unreadable)."""
+    text = values.fillna("").astype(str).str.strip()
+    digits = text.str.replace(r"[-/.\s]", "", regex=True).str.slice(0, 8)
+    iso = text.str.match(r"^\d{4}[-/.]?\d{2}[-/.]?\d{2}") & digits.str.fullmatch(r"\d{8}")
+    out = pd.Series("", index=values.index)
+    out[iso] = digits[iso]
+    rest = ~iso & (text != "")
+    if rest.any():
+        parsed = pd.to_datetime(text[rest], errors="coerce", dayfirst=True)
+        out[rest] = parsed.dt.strftime("%Y%m%d").fillna("")
+    return out
+
+
+def add_timeline(table, csv_date=None):
+    """Add study_date and each patient's study order and days from baseline.
+
+    The DICOM date is the first valid one of DATE_PRIORITY. ``csv_date`` is an
+    optional second source (dates of the series CSV). Each patient uses the
+    source covering most of its series; series lacking it fall back to the
+    other source and the patient is flagged ``patient_mixed_date_sources``.
+    The date of a study is the earliest date of its series.
+    """
+    dicom_date = pd.Series("", index=table.index)
     for tag in DATE_PRIORITY:
         if tag not in table.columns:
             continue
         values = table[tag].fillna("").astype(str).str.slice(0, 8)
-        take = (study_date == "") & values.str.fullmatch(r"\d{8}")
-        study_date[take] = values[take]
-        date_source[take] = tag
-    table["study_date"] = study_date
-    table["study_date_source"] = date_source
+        take = (dicom_date == "") & values.str.fullmatch(r"\d{8}")
+        dicom_date[take] = values[take]
+    if csv_date is None:
+        csv_date = pd.Series("", index=table.index)
 
-    dates = pd.to_datetime(study_date, format="%Y%m%d", errors="coerce")
-    patient = table["AnonPatientID"]
-    usable = dates.notna() & patient.notna()
-    baseline = dates[usable].groupby(patient[usable]).transform("min")
-    table["days_from_baseline"] = (dates[usable] - baseline).dt.days.astype("Int64")
+    patient = table["AnonPatientID"].fillna("")
+    n_dicom = (dicom_date != "").groupby(patient).transform("sum")
+    n_csv = (csv_date != "").groupby(patient).transform("sum")
+    prefer_csv = n_csv > n_dicom
+    use_csv = (csv_date != "") & (prefer_csv | (dicom_date == ""))
+    series_date = dicom_date.where(~use_csv, csv_date)
+    source = pd.Series("", index=table.index)
+    source[series_date != ""] = "dicom"
+    source[use_csv] = "csv"
+    table["series_date"] = series_date
+    table["study_date_source"] = source
+    table["patient_mixed_date_sources"] = (
+        source.where(source != "").groupby(patient).transform("nunique") > 1
+    )
+
+    dates = pd.to_datetime(series_date, format="%Y%m%d", errors="coerce")
+    study = patient + "|" + table["AnonStudyID"].fillna("")
+    usable = dates.notna() & (patient != "")
+    study_dates = dates[usable].groupby(study[usable]).transform("min")
+    n_spread = int((dates[usable].groupby(study[usable]).nunique() > 1).sum())
+    logger.info("Studies whose series have more than one date: %d", n_spread)
+    table["study_date"] = study_dates.dt.strftime("%Y%m%d")
+    table["study_date"] = table["study_date"].fillna("")
+
+    baseline = study_dates.groupby(patient[usable]).transform("min")
+    table["days_from_baseline"] = (study_dates - baseline).dt.days.astype("Int64")
     table["study_index"] = (
-        dates[usable].groupby(patient[usable]).rank(method="dense").astype("Int64") - 1
+        study_dates.groupby(patient[usable]).rank(method="dense").astype("Int64") - 1
     )
     table["is_baseline"] = table["study_index"] == 0
+
+    both = (dicom_date != "") & (csv_date != "")
+    if both.any():
+        shift = (
+            pd.to_datetime(csv_date[both], format="%Y%m%d", errors="coerce")
+            - pd.to_datetime(dicom_date[both], format="%Y%m%d", errors="coerce")
+        ).dt.days
+        logger.info(
+            "Series with both dates: %d; CSV minus DICOM date in days: "
+            "min %s, median %s, max %s, distinct values %d",
+            int(both.sum()), shift.min(), shift.median(), shift.max(), shift.nunique(),
+        )
     return table
 
 
@@ -249,6 +301,10 @@ if __name__ == "__main__":
     parser.add_argument('--path_replace', nargs=2, metavar=("OLD", "NEW"), default=None,
                         help="Replace OLD by NEW in the NIfTI path to get the folder "
                              "holding <study folder>.tar")
+    parser.add_argument('--mapped_csv', default=None, type=str,
+                        help="Output of m_map_series_csv_to_nifti.py; its date column "
+                             "is used where the DICOM header has no date")
+    parser.add_argument('--csv_date_col', default="JitteredSeriesDate", type=str)
     parser.add_argument('--all_files', action='store_true',
                         help="Read every DICOM file of a series instead of the first")
     parser.add_argument('--n_jobs', default=32, type=int)
@@ -319,12 +375,25 @@ if __name__ == "__main__":
 
     table = nifti.merge(series, how="left", on="dicom_dir")
     table.loc[table["dicom_dir"].isna(), "dicom_status"] = "tar_not_found"
-    table = add_timeline(table)
+    csv_date = None
+    if args.mapped_csv is not None:
+        mapped = pd.read_csv(args.mapped_csv, dtype=str, keep_default_na=False)
+        mapped = mapped.drop_duplicates("nifti_path").set_index("nifti_path")
+        raw = table["nifti_path"].map(mapped[args.csv_date_col])
+        table[f"{args.csv_date_col}_csv"] = raw.fillna("")
+        table["csv_match_status"] = table["nifti_path"].map(mapped["match_status"])
+        csv_date = to_yyyymmdd(raw)
+        logger.info(
+            "CSV dates given: %d, readable: %d",
+            int((raw.fillna("") != "").sum()), int((csv_date != "").sum()),
+        )
+    table = add_timeline(table, csv_date)
 
     leading = (
         ["nifti_path", "nifti_status"] + KEY_NAMES
         + ["study_date", "study_date_source", "study_index", "days_from_baseline",
-           "is_baseline", "dicom_status", "n_dicom_files", "dicom_dir"]
+           "is_baseline", "series_date", "patient_mixed_date_sources",
+           "dicom_status", "n_dicom_files", "dicom_dir"]
     )
     table = table[leading + [c for c in table.columns if c not in leading]]
 
@@ -350,4 +419,11 @@ if __name__ == "__main__":
                 int(number_differs.sum()))
     logger.info("Date source used: %s",
                 table["study_date_source"].value_counts().to_dict())
+    mixed = table.loc[table["patient_mixed_date_sources"], "AnonPatientID"]
+    logger.info("Patients mixing DICOM and CSV dates: %d (%d nifti)",
+                mixed.nunique(), len(mixed))
+    logger.info("Patients with a timeline: %d, studies: %d",
+                table.loc[table["study_date"] != "", "AnonPatientID"].nunique(),
+                table.loc[table["study_date"] != "", ["AnonPatientID", "AnonStudyID"]]
+                .drop_duplicates().shape[0])
     logger.info("Saved %s", save_path)
