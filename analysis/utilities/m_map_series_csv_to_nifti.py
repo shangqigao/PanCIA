@@ -7,6 +7,9 @@ A NIfTI path is expected to end with
 e.g. ``9723_04053_QL3446A_CT/002_AbdoPelvis__5_0__B31s/AbdoPelvis_Contrast_2.nii.gz``
 gives AnonPatientID=9723, AnonStudyID=4053, SeriesNumber=2. These three keys
 are joined to the CSV (left join on the NIfTI list, all CSV columns kept).
+CSV rows sharing the three keys are separated by modality, then by series
+description (compared with the series folder name); a NIfTI that still has
+several candidate rows is written as ``ambiguous`` with empty CSV columns.
 
 Output: <save_dir>/<dataset>_nifti_series_metadata.csv
 
@@ -45,23 +48,32 @@ def normalise_key(value):
     return text
 
 
+def sanitise(text):
+    """Folder-name form of a description: non-alphanumerics act as separators."""
+    return re.sub(r"[^a-z0-9]+", "_", str(text or "").lower()).strip("_")
+
+
 def parse_nifti_path(nifti_path):
-    """Extract (AnonPatientID, AnonStudyID, SeriesNumber) from a NIfTI path."""
+    """Extract keys, modality and series-folder description from a NIfTI path."""
+    empty = {name: None for name in KEY_NAMES}
+    empty.update({"_modality": None, "_desc": None})
     path = pathlib.PurePosixPath(str(nifti_path))
     if len(path.parts) < 3:
-        return None, None, None
+        return empty
     series_folder = path.parent.name
     study_folder = path.parent.parent.name
 
     study_parts = study_folder.split("_")
     if len(study_parts) < 2:
-        return None, None, None
-    patient_id = normalise_key(study_parts[0])
-    study_id = normalise_key(study_parts[1])
-
-    match = re.match(r"^(\d+)", series_folder)
-    series_number = normalise_key(match.group(1)) if match else None
-    return patient_id, study_id, series_number
+        return empty
+    match = re.match(r"^(\d+)_?(.*)$", series_folder)
+    return {
+        "AnonPatientID": normalise_key(study_parts[0]),
+        "AnonStudyID": normalise_key(study_parts[1]),
+        "SeriesNumber": normalise_key(match.group(1)) if match else None,
+        "_modality": study_parts[-1].upper() if len(study_parts) > 2 else None,
+        "_desc": sanitise(match.group(2)) if match else None,
+    }
 
 
 def build_nifti_table(nifti_json):
@@ -71,16 +83,11 @@ def build_nifti_table(nifti_json):
     rows = []
     for status, key in (("included", "included nifti"), ("excluded", "excluded nifti")):
         for nifti_path in data.get(key, []):
-            patient_id, study_id, series_number = parse_nifti_path(nifti_path)
-            rows.append({
-                "nifti_path": nifti_path,
-                "nifti_status": status,
-                "AnonPatientID": patient_id,
-                "AnonStudyID": study_id,
-                "SeriesNumber": series_number,
-            })
+            row = {"nifti_path": nifti_path, "nifti_status": status}
+            row.update(parse_nifti_path(nifti_path))
+            rows.append(row)
     return pd.DataFrame(
-        rows, columns=["nifti_path", "nifti_status"] + KEY_NAMES
+        rows, columns=["nifti_path", "nifti_status"] + KEY_NAMES + ["_modality", "_desc"]
     )
 
 
@@ -93,6 +100,11 @@ def load_csv(csv_path, key_cols):
             f"CSV is missing key column(s) {missing}. Available: {list(csv.columns)}"
         )
 
+    n_rows = len(csv)
+    csv = csv.drop_duplicates().reset_index(drop=True)
+    if len(csv) < n_rows:
+        logger.info("Dropped %d fully identical CSV row(s)", n_rows - len(csv))
+
     join_cols = [f"_key_{name}" for name in KEY_NAMES]
     for join_col, col in zip(join_cols, key_cols):
         csv[join_col] = csv[col].map(normalise_key)
@@ -101,19 +113,50 @@ def load_csv(csv_path, key_cols):
     n_no_keys = int((~has_keys).sum())
     if n_no_keys:
         logger.warning("%d CSV row(s) have an empty key and are ignored", n_no_keys)
-    csv = csv[has_keys].copy()
-
-    duplicated = csv.duplicated(subset=join_cols, keep=False)
-    n_dup = int(duplicated.sum())
-    if n_dup:
-        examples = (
-            csv.loc[duplicated, join_cols].drop_duplicates().head(10).values.tolist()
-        )
-        raise ValueError(
-            f"{n_dup} CSV rows share the same (AnonPatientID, AnonStudyID, "
-            f"SeriesNumber); the keys must be unique. First duplicated keys: {examples}"
-        )
+    csv = csv[has_keys].reset_index(drop=True)
     return csv, join_cols
+
+
+def report_duplicates(csv, join_cols):
+    """Log which CSV columns differ inside groups that share the three keys."""
+    duplicated = csv.duplicated(subset=join_cols, keep=False)
+    if not duplicated.any():
+        return
+    groups = csv[duplicated].groupby(join_cols, sort=False)
+    logger.info(
+        "%d CSV rows in %d groups share the three keys",
+        int(duplicated.sum()), groups.ngroups,
+    )
+    payload = [c for c in csv.columns if c not in join_cols]
+    differing = (groups[payload].nunique(dropna=False) > 1).sum()
+    differing = differing[differing > 0].sort_values(ascending=False)
+    logger.info(
+        "Columns that differ inside those groups (column: number of groups): %s",
+        differing.to_dict(),
+    )
+
+
+def choose_csv_row(nifti_row, candidates, csv, modality_col, desc_col):
+    """Return (csv index or None, status) for one NIfTI among CSV candidates."""
+    if len(candidates) == 0:
+        return None, "unmatched"
+    if len(candidates) == 1:
+        return candidates[0], "matched"
+
+    if modality_col and nifti_row["_modality"]:
+        kept = [
+            i for i in candidates
+            if nifti_row["_modality"] in re.split(r"[\\,;|/ ]+", csv.at[i, modality_col].upper())
+        ]
+        if len(kept) == 1:
+            return kept[0], "matched_by_modality"
+        if kept:
+            candidates = kept
+    if desc_col and nifti_row["_desc"] is not None:
+        kept = [i for i in candidates if sanitise(csv.at[i, desc_col]) == nifti_row["_desc"]]
+        if len(kept) == 1:
+            return kept[0], "matched_by_description"
+    return None, "ambiguous"
 
 
 if __name__ == "__main__":
@@ -127,6 +170,10 @@ if __name__ == "__main__":
     parser.add_argument('--patient_col', default="AnonPatientID", type=str)
     parser.add_argument('--study_col', default="AnonStudyID", type=str)
     parser.add_argument('--series_col', default="SeriesNumber", type=str)
+    parser.add_argument('--modality_col', default="Modality", type=str,
+                        help="CSV column used to separate rows sharing the three keys")
+    parser.add_argument('--description_col', default="SeriesDescription", type=str,
+                        help="CSV column compared with the series folder name")
     args = parser.parse_args()
 
     key_cols = [args.patient_col, args.study_col, args.series_col]
@@ -137,36 +184,51 @@ if __name__ == "__main__":
     except ValueError as e:
         logger.error(str(e))
         sys.exit(1)
+    report_duplicates(csv, join_cols)
 
-    for join_col, name in zip(join_cols, KEY_NAMES):
-        nifti[join_col] = nifti[name]
+    tie_cols = {}
+    for name, col in (("modality", args.modality_col), ("description", args.description_col)):
+        tie_cols[name] = col if col in csv.columns else None
+        if tie_cols[name] is None:
+            logger.warning(
+                "CSV has no column '%s'; %s is not used to separate duplicated keys",
+                col, name,
+            )
+
+    candidates_by_key = csv.groupby(join_cols, sort=False).indices
+    chosen, statuses, n_candidates = [], [], []
+    for _, row in nifti.iterrows():
+        key = tuple(row[name] for name in KEY_NAMES)
+        candidates = list(candidates_by_key.get(key, [])) if None not in key else []
+        index, status = choose_csv_row(
+            row, candidates, csv, tie_cols["modality"], tie_cols["description"]
+        )
+        chosen.append(-1 if index is None else index)
+        statuses.append(status)
+        n_candidates.append(len(candidates))
 
     # the keys parsed from the path are reported; the CSV copies are dropped
-    csv_payload = csv.drop(columns=key_cols)
-    clashes = [c for c in csv_payload.columns if c in nifti.columns and c not in join_cols]
-    csv_payload = csv_payload.rename(columns={c: f"{c}_csv" for c in clashes})
+    out = nifti[["nifti_path", "nifti_status"] + KEY_NAMES].copy()
+    out["matched"] = [s.startswith("matched") for s in statuses]
+    out["match_status"] = statuses
+    out["n_csv_candidates"] = n_candidates
 
-    merged = nifti.merge(csv_payload, how="left", on=join_cols, indicator=True)
-    merged.insert(
-        len(["nifti_path", "nifti_status"] + KEY_NAMES),
-        "matched",
-        merged["_merge"] == "both",
+    csv_payload = csv.drop(columns=key_cols + join_cols)
+    csv_payload = csv_payload.rename(
+        columns={c: f"{c}_csv" for c in csv_payload.columns if c in out.columns}
     )
-    merged = merged.drop(columns=join_cols + ["_merge"])
-    assert len(merged) == len(nifti), "join changed the number of NIfTI rows"
+    picked = csv_payload.reindex(chosen).reset_index(drop=True)
+    merged = pd.concat([out.reset_index(drop=True), picked], axis=1)
 
     save_dir = pathlib.Path(args.save_dir)
     save_dir.mkdir(parents=True, exist_ok=True)
     save_path = save_dir / f"{args.dataset}_nifti_series_metadata.csv"
     merged.to_csv(save_path, index=False)
 
-    n_unparsed = int(nifti[KEY_NAMES].isna().any(axis=1).sum())
     for status in ("included", "excluded"):
-        sub = merged[merged["nifti_status"] == status]
-        logger.info(
-            "%s nifti: %d, matched %d, unmatched %d",
-            status, len(sub), int(sub["matched"].sum()), int((~sub["matched"]).sum()),
-        )
+        counts = merged.loc[merged["nifti_status"] == status, "match_status"]
+        logger.info("%s nifti: %d, %s", status, len(counts), counts.value_counts().to_dict())
+    n_unparsed = int(nifti[KEY_NAMES].isna().any(axis=1).sum())
     logger.info("NIfTI paths whose keys could not be parsed: %d", n_unparsed)
     logger.info("CSV rows with usable keys: %d", len(csv))
     logger.info("Saved %s", save_path)
