@@ -990,6 +990,9 @@ if __name__ == "__main__":
     parser.add_argument('--cancerverse_group', default=None, choices=['tumor', 'normal'],
                         help='CancerVerseMini: run one group of the sampling metadata only (default: both)')
     parser.add_argument('--skip_exist', action='store_true', help='Skip images whose outputs already exist (resume)')
+    parser.add_argument('--count_only', action='store_true',
+                        help='Print N_IMAGES=<number of images of this dataset / model selection> and exit without loading a model '
+                             '(used by assets/scripts/pancia.sh to split the images over processes and jobs)')
     parser.add_argument('--start', default=0, type=int, help='First image index (for sharding)')
     parser.add_argument('--end', default=None, type=int, help='Stop before this image index (default: all)')
     args = parser.parse_args()
@@ -1075,6 +1078,9 @@ if __name__ == "__main__":
             if isinstance(dataset_info.get(k), list) and len(dataset_info[k]) == n0:
                 dataset_info[k] = [dataset_info[k][i] for i in keep]
         logger.info("nnInteractive: %d images with prompts", len(dataset_info['img_paths']))
+    if args.count_only:
+        print(f"N_IMAGES={len(dataset_info['img_paths'])}")
+        sys.exit(0)
     sl = slice(args.start, args.end)
     extract_radiology_segmentation(
         dataset=args.dataset,
