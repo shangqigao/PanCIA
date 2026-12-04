@@ -10,6 +10,7 @@ sys.path.append(relative_path)
 # 24 Nov 2026: one checkpoints folder for every model (--checkpoint_dir); each model's weights live in <checkpoint_dir>/<Model>/
 CHECKPOINT_DIR = os.path.join(relative_path, 'checkpoints')
 
+import time
 import pathlib
 import argparse
 import logging
@@ -236,6 +237,7 @@ def extract_BiomedParse_segmentation(dataset, seg_obj, img_paths, text_prompts, 
             continue
 
         # read slices from dicom or nifti
+        t_start = time.time()
         is_CT = modality[idx] == 'CT'
         ct_site = CT_SITES[site[idx]]
         if format[idx] == 'dicom':
@@ -249,6 +251,7 @@ def extract_BiomedParse_segmentation(dataset, seg_obj, img_paths, text_prompts, 
         else:
             raise ValueError(f'Only support DICOM or NIFTI, but got {format[idx]}')
 
+        t_read = time.time()
         mask_3d = []
         image_4d = []
         prob_3d = []
@@ -328,6 +331,7 @@ def extract_BiomedParse_segmentation(dataset, seg_obj, img_paths, text_prompts, 
                 feat_4d.append(slice_feat)
         
         logger.info("Using BiomedParse prompt: %s", prompts[0])
+        t_infer = time.time()
 
         # post-processing predicted masks
         mask_3d = np.concatenate(mask_3d, axis=0)
@@ -363,6 +367,10 @@ def extract_BiomedParse_segmentation(dataset, seg_obj, img_paths, text_prompts, 
                 voxel_spacing.insert(0, z_spacing)
             mask_3d = remove_inconsistent_objects(mask_3d, spacing=voxel_spacing, keep_largest=False)
         final_mask = np.moveaxis(mask_3d, 0, slice_axis)
+        t_post = time.time()
+        logger.info("Timing: %d slices of %s; read %.1f s, inference %.1f s (%.3f s/slice), post-processing %.1f s",
+                    len(images), 'x'.join(str(v) for v in images[0][0].shape[:2]), t_read - t_start, t_infer - t_read,
+                    (t_infer - t_read) / max(len(images), 1), t_post - t_infer)
         logger.info(f"Saving predicted segmentation to {save_mask_path}")
         nifti_img = nib.Nifti1Image(final_mask, affine)
         os.makedirs(os.path.dirname(save_mask_path), exist_ok=True)

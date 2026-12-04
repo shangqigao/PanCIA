@@ -73,16 +73,20 @@ def interactive_infer_image(model, image, prompts, resize_mask=True, return_feat
     else:
         pred_masks_pos = torch.zeros_like(image, dtype=torch.float32)[0:1, :, :]
 
+    # 4 Dec 2026: the deep feature (512 channels; ~0.5 GB per 512 x 512 slice once upsampled and copied to the CPU) is
+    # only built when it is returned. It used to be built and discarded on every call; the mask is unchanged.
+    deep_feature = None
     if resize_mask:
         # interpolate mask to ori size
         pred_mask_prob = F.interpolate(pred_masks_pos[None,], (data['height'], data['width']), 
                                     mode='bilinear')[0,:,:data['height'],:data['width']].sigmoid().cpu().numpy()
-        deep_feature = F.interpolate(extra['deep_feature'], (data['height'], data['width']), 
-                                    mode='bilinear')[0,:,:data['height'],:data['width']].cpu().numpy()
+        if return_feature:
+            deep_feature = F.interpolate(extra['deep_feature'], (data['height'], data['width']), 
+                                        mode='bilinear')[0,:,:data['height'],:data['width']].cpu().numpy()
     else:
         pred_mask_prob = pred_masks_pos.sigmoid().cpu().numpy()
-        deep_feature = extra['deep_feature'].cpu().numpy()
-    pred_masks_pos = (1*(pred_mask_prob > 0.5)).astype(np.uint8)
+        if return_feature:
+            deep_feature = extra['deep_feature'].cpu().numpy()
     if return_feature:
         return pred_mask_prob, deep_feature
     else:

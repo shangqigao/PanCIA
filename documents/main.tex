@@ -486,19 +486,19 @@ the lesion is flagged and its stage-1 extent is kept. The stage-1 decision is no
         \midrule
         \multicolumn{5}{l}{\textit{Validation}} \\
         CPTAC                      &  3 &    358 &   210 &    34/568 \\
-        CancerVerseMini$^{b}$      & 13 &   4,296 &     0 &  2,148/4,296 \\
-        MerlinMini$^{c}$           &  9 &  1,762 &     0 &  881/1,762 \\
+        CancerVerseMini$^{b}$      & 15 &   3,316 &     0 &  1,658/3,316 \\
+        MerlinMini$^{c}$           & -- &  2,431 &     0 &  2,431/2,431 \\
         ODELIA                  &  1 &    0 &     4,514&    1,548/4,514\\
-        \textbf{Validation total}  &    & \textbf{6,416} & \textbf{4,724} & \textbf{4,611/11,140} \\
+        \textbf{Validation total}  &    & \textbf{6,105} & \textbf{4,724} & \textbf{5,671/10,829} \\
         \bottomrule
     \end{tabular}
 
     \smallskip
     {\footnotesize $^{a}$R2Seg is a collection of public tumor segmentation datasets, including six cancer types in CT and five in MR.
 
-    $^{b}$CancerVerseMini is a patient-level sample of CancerVerse (24,422 CT scans), one scan per patient: 2,148 scans with an expert tumor annotation and all 2,148 tumor-free patients. A patient is tumor-free when no scan has a tumor annotation or an ICD-10 neoplasm code and no radiology report describes a tumor, a suspicious or indeterminate lesion, or a history of cancer.
+    $^{b}$CancerVerseMini is a patient-level sample of CancerVerse (24,422 CT scans), one scan per patient. Tumor scans: all 1,658 patients with an expert tumor annotation whose ICD-10 codes name primary cancer of a single organ (15 organs); the code, never the annotation, gives the cancer type passed to the system. Tumor-free scans: 1,658 patients with no tumor annotation, no ICD-10 neoplasm code and no radiology report describing a tumor, a suspicious or indeterminate lesion, or a history of cancer; each is screened for a cancer type assigned with the distribution of the tumor scans.
 
-    $^{c}$MerlinMini is a sample of Merlin (25,154 CT scans with Merlin Plus masks): all 881 scans with a tumor annotation (742 patients) and 881 tumor-free scans, one per patient. A patient is tumor-free when no scan has a tumor annotation and no radiology report describes a tumor, a suspicious or indeterminate lesion, or a history of cancer; Merlin has no diagnosis codes.}
+    $^{c}$MerlinMini is the tumor-free part of Merlin (25,154 CT scans; an emergency abdominal CT cohort without diagnosis codes): one scan from each of the 2,431 patients with no tumor annotation and no radiology report describing a tumor, a suspicious or indeterminate lesion, or a history of cancer. Each scan is screened for a cancer type assigned with the distribution of the CancerVerseMini tumor scans. It is used for false positives only.}
 \end{table}
 
 We use the public TCGA radiology collections of The Cancer Imaging Archive (TCIA). The cohort contains 3{,}291

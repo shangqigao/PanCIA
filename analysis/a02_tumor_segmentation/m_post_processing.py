@@ -1,7 +1,7 @@
 import logging
 import numpy as np
 from scipy import stats, ndimage
-from scipy.ndimage import label, zoom
+from scipy.ndimage import label, zoom, find_objects
 
 def dice_coeff(a, b):
     inter = np.logical_and(a, b).sum()
@@ -76,8 +76,18 @@ def remove_inconsistent_objects(mask_3d, min_slices=4, min_dice=0.0, spacing=Non
     labeled, num = label(mask_3d)
     cleaned = np.zeros_like(mask_3d)
     num_objects = 0
+    # 4 Dec 2026: without the Beta test each object is handled inside its bounding box instead of the whole volume
+    # (same result; the old loop compared the full volume once per object). The Beta test still needs full-size arrays.
+    use_box = not (prob_3d is not None and image_4d is not None and beta_params is not None)
+    boxes = find_objects(labeled) if use_box else None
     for region_id in range(1, num + 1):
-        component = (labeled == region_id)
+        if use_box:
+            box = boxes[region_id - 1]
+            component = (labeled[box] == region_id)
+            target = cleaned[box]            # a view: writing to it writes into cleaned
+        else:
+            component = (labeled == region_id)
+            target = cleaned
 
         z_indices = np.any(component, axis=(1, 2)).nonzero()[0]
         
@@ -106,7 +116,7 @@ def remove_inconsistent_objects(mask_3d, min_slices=4, min_dice=0.0, spacing=Non
                 break # significantly inconsistant slices
 
         if consistent:
-            cleaned[component] = 1
+            target[component] = 1
 
     logging.info(f"Removed {num_objects} of {num} objects with spatial inconsistency!")
     if keep_largest:
