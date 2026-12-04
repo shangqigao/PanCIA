@@ -15,9 +15,9 @@
 
 ## activate environment
 source ~/.bashrc
-# conda activate PanCIA
+conda activate PanCIA
 # conda activate /home/sg2162/rds/hpc-work/miniconda3/Qwen
-conda activate /home/sg2162/rds/hpc-work/miniconda3/voxtell
+# conda activate /home/sg2162/rds/hpc-work/miniconda3/voxtell
 
 # conda activate /home/sg2162/rds/hpc-work/miniconda3/nninteractive 
 # export NNINTERACTIVE_MODEL_DIR=/home/sg2162/rds/hpc-work/PanCIA/checkpoints/nninteractive_models
@@ -120,24 +120,27 @@ stdbuf -oL -eL echo "Starting job at $(date)"
 # save_dir="/home/sg2162/rds/rds-ge-sow2-imaging-MRNJucHuBik/PanCancer/R2Seg_Seg"
 
 radiology="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/ODELIA"
-save_dir="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/ODELIA_Seg"
+save_dir="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/ODELIA_Seg_test"
 
-# srun python analysis/a02_tumor_segmentation/m_tumor_segmentation.py \
-#             --model BiomedParse \
-#             --radiology $radiology \
-#             --dataset ODELIA \
-#             --save_dir $save_dir \
-#             --start 3300 \
-#             # --end 3300
+# radiology="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/CancerVerseMini"
+# save_dir="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/CancerVerseMini_Seg"
 
-python analysis/a02_tumor_segmentation/m_tumor_segmentation.py \
-            --model VoxTell \
+srun python analysis/a02_tumor_segmentation/m_tumor_segmentation.py \
+            --model BiomedParse \
             --radiology $radiology \
             --dataset ODELIA \
             --save_dir $save_dir \
-            --start 0 \
-            # --end 2000 \
-            # --skip_exist
+            # --start 3300 \
+            # --end 3300
+
+# python analysis/a02_tumor_segmentation/m_tumor_segmentation.py \
+#             --model VoxTell \
+#             --radiology $radiology \
+#             --dataset CancerVerseMini \
+#             --save_dir $save_dir \
+#             --start 0 \
+#             # --end 2000 \
+#             # --skip_exist
 
 # python analysis/a02_tumor_segmentation/m_tumor_segmentation.py \
 #             --seg_obj organ \
