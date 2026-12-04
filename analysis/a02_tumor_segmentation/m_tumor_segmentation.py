@@ -220,6 +220,29 @@ def extract_BiomedParse_segmentation(dataset, seg_obj, img_paths, text_prompts, 
     with torch.no_grad():
         model.model.sem_seg_head.predictor.lang_encoder.get_text_embeddings(BIOMED_CLASSES + ["background"], is_eval=True)
 
+    # PANCIA_PROFILE=1 (environment): time the parts of the forward pass, reported per image in the "Profile" log line.
+    # Each part is bracketed by torch.cuda.synchronize(), which slows the run a little: for diagnosis only. Outputs unchanged.
+    prof = None
+    if os.environ.get('PANCIA_PROFILE'):
+        prof = {}
+
+        def _timed(obj, attr, name):
+            fn = getattr(obj, attr)
+
+            def wrapper(*a, **k):
+                torch.cuda.synchronize(); t = time.time()
+                out = fn(*a, **k)
+                torch.cuda.synchronize(); prof[name] = prof.get(name, 0.0) + time.time() - t
+                return out
+            setattr(obj, attr, wrapper)
+        seem = model.model
+        _timed(seem, 'evaluate_demo', 'model_total')
+        _timed(seem.backbone, 'forward', 'backbone')
+        _timed(seem.sem_seg_head.pixel_decoder, 'forward_features', 'pixel_decoder')
+        _timed(seem.sem_seg_head.predictor.lang_encoder, 'get_text_token_embeddings', 'text_encoder')
+        _timed(seem.sem_seg_head.predictor, 'forward', 'transformer_decoder')
+        logger.info('PANCIA_PROFILE is set: timing the parts of the BiomedParse forward pass')
+
     if isinstance(format, str): format = [format] * len(img_paths)
     if isinstance(modality, str): modality = [modality] * len(img_paths)
     if isinstance(site, str): site = [site] * len(img_paths)
@@ -252,6 +275,7 @@ def extract_BiomedParse_segmentation(dataset, seg_obj, img_paths, text_prompts, 
             raise ValueError(f'Only support DICOM or NIFTI, but got {format[idx]}')
 
         t_read = time.time()
+        if prof is not None: prof.clear()
         mask_3d = []
         image_4d = []
         prob_3d = []
@@ -371,6 +395,13 @@ def extract_BiomedParse_segmentation(dataset, seg_obj, img_paths, text_prompts, 
         logger.info("Timing: %d slices of %s; read %.1f s, inference %.1f s (%.3f s/slice), post-processing %.1f s",
                     len(images), 'x'.join(str(v) for v in images[0][0].shape[:2]), t_read - t_start, t_infer - t_read,
                     (t_infer - t_read) / max(len(images), 1), t_post - t_infer)
+        if prof:
+            n_sl = max(len(images), 1)
+            parts = ['backbone', 'pixel_decoder', 'text_encoder', 'transformer_decoder']
+            inside = sum(prof.get(k, 0.0) for k in parts)
+            logger.info("Profile (ms/slice): " + ", ".join(f"{k} {1000 * prof.get(k, 0.0) / n_sl:.0f}" for k in parts)
+                        + f", rest of model {1000 * (prof.get('model_total', 0.0) - inside) / n_sl:.0f}"
+                        + f", outside model (resize, transfer, mask) {1000 * ((t_infer - t_read) - prof.get('model_total', 0.0)) / n_sl:.0f}")
         logger.info(f"Saving predicted segmentation to {save_mask_path}")
         nifti_img = nib.Nifti1Image(final_mask, affine)
         os.makedirs(os.path.dirname(save_mask_path), exist_ok=True)
