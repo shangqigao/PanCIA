@@ -5,22 +5,22 @@
 #SBATCH -o log.%x.job_%j
 #SBATCH --nodes=1
 ##SBATCH --cpus-per-task=32
-#SBATCH --time=0-36:00:00
-##SBATCH --time=0-00:10:00
+##SBATCH --time=0-36:00:00
+#SBATCH --time=0-00:10:00
 ##SBATCH -p cclake
 ##SBATCH -p cclake-himem
 #SBATCH -p ampere
 #SBATCH --gres=gpu:1
-##SBATCH --qos=intr
+#SBATCH --qos=intr
 
 ## activate environment
 source ~/.bashrc
 # conda activate PanCIA
 # conda activate /home/sg2162/rds/hpc-work/miniconda3/Qwen
-# conda activate /home/sg2162/rds/hpc-work/miniconda3/voxtell
+conda activate /home/sg2162/rds/hpc-work/miniconda3/voxtell
 
-conda activate /home/sg2162/rds/hpc-work/miniconda3/nninteractive 
-export NNINTERACTIVE_MODEL_DIR=/home/sg2162/rds/hpc-work/PanCIA/checkpoints/nninteractive_models
+# conda activate /home/sg2162/rds/hpc-work/miniconda3/nninteractive 
+# export NNINTERACTIVE_MODEL_DIR=/home/sg2162/rds/hpc-work/PanCIA/checkpoints/nninteractive_models
 
 # conda activate /home/sg2162/rds/hpc-work/miniconda3/totalseg
 # export TOTALSEG_HOME_DIR=/home/sg2162/rds/hpc-work/PanCIA/checkpoints/TotalSegmentator
@@ -116,26 +116,28 @@ stdbuf -oL -eL echo "Starting job at $(date)"
 #             --save_dir $save_dir
 
 # R2Seg anatomy segmentation
-radiology="/home/sg2162/rds/rds-ge-sow2-imaging-MRNJucHuBik/PanCancer/R2Seg"
-save_dir="/home/sg2162/rds/rds-ge-sow2-imaging-MRNJucHuBik/PanCancer/R2Seg_Seg"
+# radiology="/home/sg2162/rds/rds-ge-sow2-imaging-MRNJucHuBik/PanCancer/R2Seg"
+# save_dir="/home/sg2162/rds/rds-ge-sow2-imaging-MRNJucHuBik/PanCancer/R2Seg_Seg"
+
+radiology="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/ODELIA"
+save_dir="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/ODELIA_Seg"
 
 # srun python analysis/a02_tumor_segmentation/m_tumor_segmentation.py \
 #             --model BiomedParse \
 #             --radiology $radiology \
-#             --dataset R2Seg \
+#             --dataset ODELIA \
 #             --save_dir $save_dir \
-#             --start 2600 \
-#             # --end 2600
+#             --start 3300 \
+#             # --end 3300
 
-# python analysis/a02_tumor_segmentation/m_tumor_segmentation.py \
-#             --model VoxTell \
-#             --radiology $radiology \
-#             --planner_dir "${save_dir}/Planner" \
-#             --dataset R2Seg \
-#             --save_dir $save_dir \
-#             --start 2500 \
-#             --end 2600 \
-#             # --skip_exist
+python analysis/a02_tumor_segmentation/m_tumor_segmentation.py \
+            --model VoxTell \
+            --radiology $radiology \
+            --dataset ODELIA \
+            --save_dir $save_dir \
+            --start 0 \
+            # --end 2000 \
+            # --skip_exist
 
 # python analysis/a02_tumor_segmentation/m_tumor_segmentation.py \
 #             --seg_obj organ \
@@ -143,14 +145,16 @@ save_dir="/home/sg2162/rds/rds-ge-sow2-imaging-MRNJucHuBik/PanCancer/R2Seg_Seg"
 #             --ts_fast \
 #             --ts_threads 8 \
 #             --radiology $radiology \
-#             --dataset R2Seg \
-#             --save_dir $save_dir
+#             --dataset ODELIA \
+#             --save_dir $save_dir \
+#             # --start 0 \
+#             # --end 2000 \
 
 # nnInterative
-python knowledge_base/scripts/interactives3_run_interactive.py \
-            --prompts "${save_dir}/nnInterative/prompts" \
-            --r2seg-root $radiology \
-            --out "${save_dir}/nnInterative/masks"
+# python knowledge_base/scripts/interactives3_run_interactive.py \
+#             --prompts "${save_dir}/nnInterative/prompts" \
+#             --r2seg-root $radiology \
+#             --out "${save_dir}/nnInterative/masks"
 
 # Endometrioma segmentation
 # radiology="/home/sg2162/rds/hpc-work/EndoMRI_All"
