@@ -37,7 +37,8 @@ COL_ANN = "has_tumor_annotation"
 
 ALWAYS = (r"carcinom|cancer|\bca\b(?!\.\s*\d)|\bhcc\b|\brcc\b|\bccc\b|lymphoma|melanoma|sarcoma|"
           r"myeloma|leuka?emia|metasta|chemo|radiotherap|radiation therapy|immunotherap|oncolog|"
-          r"recist|\btace\b|\brfa\b|ablation|staging|recurren|remission|li-?rads|pi-?rads")
+          r"recist|\btace\b|\brfa\b|ablation|staging|recurren|remission|li-?rads|pi-?rads|"
+          r"carcinoid|neuroendocrine|\bgist\b|gastrointestinal stromal|seminoma|mesothelioma")   # last line added 4 Dec 2026
 MAL = (r"malignan|neoplas|tumou?r|\bmass(es)?\b|space-occupying|suspicio|suspect|"
        r"bosniak\s*(iii|iv|iif|2f|3|4)")
 BEN = (r"ha?emangioma|adenoma|myoma|fibroid|angiomyolipoma|lipoma|\bfnh\b|focal nodular hyperplasia|"

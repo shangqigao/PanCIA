@@ -423,3 +423,103 @@ def prepare_ODELIA_info(odelia_dir, centres=None, sequences=None, seg_obj='tumor
         'meta_list': None,
         'img_format': [img_format] * len(images),
     }
+
+
+
+
+def prepare_CancerVerseMini_info(cancerverse_dir, group=None, seg_obj='tumor', img_format='nifti', planner_dir=None,
+                                 plan_lists=None):
+    """CancerVerseMini (4 Dec 2026; sampled by analysis/utilities/m_sample_CancerVerseMini.py):
+    <cancerverse_dir>/CancerVerseMini/<CV id>/ct.nii.gz with the expert masks in <CV id>/segmentations/, and
+    <cancerverse_dir>/CancerVerseMini_dataset_metadata.csv. cancerverse_dir may also be the inner folder with the CV_* cases.
+    As for TCGA, every scan has ONE given cancer type and gets one prompt for the primary: metadata column 'site' (from the
+    ICD-10 primary cancer code for the tumor group; assigned for the tumour-free group; never from the expert masks). The
+    tumour may be elsewhere or the primary organ may be out of the scan; secondary sites are the planner's job.
+    Every image is called ct.nii.gz, so outputs are named by the case folder (m_tumor_segmentation._image_name).
+    group: 'tumor' or 'normal' to run one group only. planner_dir: plans at <planner_dir>/<CV id>_plan.json, as for R2Seg;
+    scans without a plan keep the single prompt."""
+    root = pathlib.Path(cancerverse_dir)
+    case_root = root / 'CancerVerseMini' if (root / 'CancerVerseMini').is_dir() else root
+    meta_csv = case_root.parent / 'CancerVerseMini_dataset_metadata.csv'
+    if not meta_csv.is_file():
+        raise FileNotFoundError(f'{meta_csv} not found: it gives the cancer type (site) of every scan')
+    df = pd.read_csv(meta_csv, dtype=str, keep_default_na=False)
+    if 'site' not in df.columns:
+        raise ValueError(f'{meta_csv} has no site column: resample with the current m_sample_CancerVerseMini.py')
+    if group:
+        df = df[df['group'] == group]
+    images, site, prompts, scan_of, group_of = [], [], [], [], []
+    for sid, st, grp in zip(df['CancerVerse ID'], df['site'], df['group']):
+        p = case_root / sid / 'ct.nii.gz'
+        if not p.is_file():
+            raise FileNotFoundError(f'{p} not found')
+        images.append(str(p)); site.append(st); scan_of.append(sid); group_of.append(grp)
+        prompts.append(f"{PANCIA_PROMPT_TEMPLETES.get(st, f'{st} tumor')} on CT" if seg_obj == 'tumor' else f'{st} on CT')
+    print(f'CancerVerseMini: {len(images)} scans; sites: ' + ', '.join(f'{k} {v}' for k, v in pd.Series(site).value_counts().items()))
+    plan_paths = [None] * len(images)
+    if planner_dir is not None:
+        for i, sid in enumerate(scan_of):
+            cand = pathlib.Path(planner_dir) / f'{sid}_plan.json'
+            if cand.is_file():
+                prompts[i] = load_plan_prompts(cand, plan_lists)
+                plan_paths[i] = str(cand)
+        print(f'planner prompts: {sum(p is not None for p in plan_paths)}/{len(images)} images have a plan')
+    return {
+        'name': 'CancerVerseMini',
+        'img_paths': images,
+        'lab_paths': [None] * len(images),
+        'text_prompts': prompts,
+        'plan_paths': plan_paths,
+        'modality': ['CT'] * len(images),
+        'site': site,
+        'scan': scan_of,
+        'group': group_of,
+        'meta_list': None,
+        'img_format': [img_format] * len(images),
+    }
+
+
+def prepare_MerlinMini_info(merlin_dir, seg_obj='tumor', img_format='nifti', planner_dir=None, plan_lists=None):
+    """MerlinMini (4 Dec 2026; sampled by analysis/utilities/m_sample_MerlinMini.py): tumour-free scans only,
+    <merlin_dir>/merlin_data/<scan>.nii.gz, Merlin Plus organ masks in <merlin_dir>/MerlinPlusMasks/<scan>/segmentations/, and
+    <merlin_dir>/MerlinMini_metadata.csv. merlin_dir may also be the merlin_data folder.
+    As for TCGA, every scan has ONE given cancer type and gets one prompt for the primary: metadata column 'site' (the cancer
+    the scan is screened for, assigned with the CancerVerseMini tumor-group distribution). Outputs are named by the scan.
+    planner_dir: plans at <planner_dir>/<scan>_plan.json, as for R2Seg; scans without a plan keep the single prompt."""
+    root = pathlib.Path(merlin_dir)
+    img_root = root / 'merlin_data' if (root / 'merlin_data').is_dir() else root
+    meta_csv = img_root.parent / 'MerlinMini_metadata.csv'
+    if not meta_csv.is_file():
+        raise FileNotFoundError(f'{meta_csv} not found: it gives the cancer type (site) of every scan')
+    df = pd.read_csv(meta_csv, dtype=str, keep_default_na=False)
+    if 'site' not in df.columns:
+        raise ValueError(f'{meta_csv} has no site column: resample with the current m_sample_MerlinMini.py')
+    images, site, prompts, scan_of, group_of = [], [], [], [], []
+    for sid, st, grp in zip(df['Encrypted Accession Number'], df['site'], df['group']):
+        p = img_root / f'{sid}.nii.gz'
+        if not p.is_file():
+            raise FileNotFoundError(f'{p} not found')
+        images.append(str(p)); site.append(st); scan_of.append(sid); group_of.append(grp)
+        prompts.append(f"{PANCIA_PROMPT_TEMPLETES.get(st, f'{st} tumor')} on CT" if seg_obj == 'tumor' else f'{st} on CT')
+    print(f'MerlinMini: {len(images)} scans; sites: ' + ', '.join(f'{k} {v}' for k, v in pd.Series(site).value_counts().items()))
+    plan_paths = [None] * len(images)
+    if planner_dir is not None:
+        for i, sid in enumerate(scan_of):
+            cand = pathlib.Path(planner_dir) / f'{sid}_plan.json'
+            if cand.is_file():
+                prompts[i] = load_plan_prompts(cand, plan_lists)
+                plan_paths[i] = str(cand)
+        print(f'planner prompts: {sum(p is not None for p in plan_paths)}/{len(images)} images have a plan')
+    return {
+        'name': 'MerlinMini',
+        'img_paths': images,
+        'lab_paths': [None] * len(images),
+        'text_prompts': prompts,
+        'plan_paths': plan_paths,
+        'modality': ['CT'] * len(images),
+        'site': site,
+        'scan': scan_of,
+        'group': group_of,
+        'meta_list': None,
+        'img_format': [img_format] * len(images),
+    }

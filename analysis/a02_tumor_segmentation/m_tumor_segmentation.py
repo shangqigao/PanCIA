@@ -20,13 +20,18 @@ from analysis.a01_data_preprocessiong.m_prepare_dataset_info import prepare_TCGA
 from analysis.a01_data_preprocessiong.m_prepare_dataset_info import prepare_CPTAC_radiology_info
 from analysis.a01_data_preprocessiong.m_prepare_dataset_info import prepare_R2Seg_info
 from analysis.a01_data_preprocessiong.m_prepare_dataset_info import prepare_ODELIA_info, odelia_name
+from analysis.a01_data_preprocessiong.m_prepare_dataset_info import prepare_CancerVerseMini_info
+from analysis.a01_data_preprocessiong.m_prepare_dataset_info import prepare_MerlinMini_info
 logger = logging.getLogger(__name__)
 
 
 def _image_name(img_path, dataset):
     """output stem of one image. R2Seg: '<collection>/<stem>' (stems such as FLARE23_xxxx repeat across collections);
-    MAMA-MIA: the case id; <dataset>_NIFTI layouts: the path below that folder; otherwise the file stem."""
+    MAMA-MIA: the case id; <dataset>_NIFTI layouts: the path below that folder; otherwise the file stem.
+    CancerVerseMini: the case folder (every image is <CV id>/ct.nii.gz); MerlinMini: the file stem."""
     p = str(img_path)
+    if dataset == 'CancerVerseMini':
+        return pathlib.Path(p).parent.name
     if dataset == 'R2Seg':
         pp = pathlib.Path(p)
         return f"{pp.parent.parent.name}/{pp.name.replace('.nii.gz', '')}"
@@ -974,6 +979,8 @@ if __name__ == "__main__":
     parser.add_argument('--odelia_centres', default=None, nargs='*', help='ODELIA centres to run (default: all, e.g. CAM MHA RSH RUMC UKA UMCU)')
     parser.add_argument('--odelia_sequences', default=None, nargs='*',
                         help='ODELIA sequences to run, e.g. Pre Post_1 T2 (default: every acquired sequence present; derived Sub_* excluded)')
+    parser.add_argument('--cancerverse_group', default=None, choices=['tumor', 'normal'],
+                        help='CancerVerseMini: run one group of the sampling metadata only (default: both)')
     parser.add_argument('--skip_exist', action='store_true', help='Skip images whose outputs already exist (resume)')
     parser.add_argument('--start', default=0, type=int, help='First image index (for sharding)')
     parser.add_argument('--end', default=None, type=int, help='Stop before this image index (default: all)')
@@ -1021,6 +1028,23 @@ if __name__ == "__main__":
             odelia_dir=args.radiology,
             centres=args.odelia_centres,
             sequences=args.odelia_sequences,
+            seg_obj=args.seg_obj,
+            img_format=args.format,
+            planner_dir=args.planner_dir,
+            plan_lists=args.plan_lists,
+        )
+    elif args.dataset == 'CancerVerseMini':
+        dataset_info = prepare_CancerVerseMini_info(
+            cancerverse_dir=args.radiology,
+            group=args.cancerverse_group,
+            seg_obj=args.seg_obj,
+            img_format=args.format,
+            planner_dir=args.planner_dir,
+            plan_lists=args.plan_lists,
+        )
+    elif args.dataset == 'MerlinMini':
+        dataset_info = prepare_MerlinMini_info(
+            merlin_dir=args.radiology,
             seg_obj=args.seg_obj,
             img_format=args.format,
             planner_dir=args.planner_dir,

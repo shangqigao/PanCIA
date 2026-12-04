@@ -52,6 +52,13 @@ CT_SITES = {
     'colon': 'colon',
     'pancreas': 'pancreas',
     'pelvis': 'pelvis',
+    # 4 Dec 2026: sites of the CancerVerseMini / MerlinMini cancer types without an entry so far
+    'adrenal gland': 'abdomen',
+    'duodenum': 'abdomen',
+    'gallbladder': 'abdomen',
+    'small bowel': 'abdomen',
+    'bile duct': 'abdomen',
+    'rectum': 'pelvis',
 }
 
 BIOMED_CLASSES = ['liver', 'lung', 'kidney', 'pancreas', 'heart anatomies', 'brain anatomies', 
