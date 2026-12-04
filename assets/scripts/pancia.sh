@@ -135,6 +135,8 @@ extra_args=""                    # e.g. "--seg_obj organ --ts_fast --ts_threads 
 N_PROC=4                         # processes on this GPU (BiomedParse ~8 GB each; VoxTell and TotalSegmentator need more: start with 1-2)
 N_JOBS=1                         # number of jobs sharing the dataset = size of #SBATCH --array (1 without an array)
 USE_SRUN=0                       # 1 = start each process with "srun --overlap" (only if plain python fails with an MPI error)
+USE_MPS=1                        # 1 = NVIDIA MPS, so the processes compute on the GPU at the same time instead of taking turns
+                                 #     (without it 4 BiomedParse processes were no faster than 1: 4 Dec 2026)
 
 # radiology="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/CancerVerseMini"
 # save_dir="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/CancerVerseMini_Seg"
@@ -162,6 +164,21 @@ export MKL_NUM_THREADS=$OMP_NUM_THREADS
 launch=()
 [ "$USE_SRUN" = 1 ] && launch=(srun --overlap --ntasks=1 --cpus-per-task=$OMP_NUM_THREADS)
 echo "$dataset / $model: $TOTAL images; job $J of $N_JOBS runs $JOB_START to $JOB_END with $N_PROC processes ($OMP_NUM_THREADS CPU threads each)"
+
+# NVIDIA MPS (optional). The pipe folder must be on the node's local disk, not on rds.
+if [ "$USE_MPS" = 1 ] && [ "$N_PROC" -gt 1 ]; then
+    export CUDA_MPS_PIPE_DIRECTORY=/tmp/mps_pipe_${USER}_${SLURM_JOB_ID:-local}
+    export CUDA_MPS_LOG_DIRECTORY=/tmp/mps_log_${USER}_${SLURM_JOB_ID:-local}
+    mkdir -p "$CUDA_MPS_PIPE_DIRECTORY" "$CUDA_MPS_LOG_DIRECTORY"
+    if command -v nvidia-cuda-mps-control > /dev/null && nvidia-cuda-mps-control -d && sleep 2 \
+       && pgrep -u "$USER" -f nvidia-cuda-mps-control > /dev/null; then
+        echo "MPS started (nvidia-smi should list the processes as type M+C)"
+        trap 'echo quit | nvidia-cuda-mps-control > /dev/null 2>&1' EXIT
+    else
+        echo "MPS could not be started on this node: running without it (the processes will take turns on the GPU)"
+        unset CUDA_MPS_PIPE_DIRECTORY CUDA_MPS_LOG_DIRECTORY
+    fi
+fi
 
 pids=()
 for i in $(seq 0 $(( N_PROC - 1 ))); do
