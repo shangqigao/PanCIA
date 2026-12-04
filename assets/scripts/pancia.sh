@@ -130,6 +130,8 @@ model="BiomedParse"              # BiomedParse | VoxTell | TotalSegmentator  (ac
 radiology="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/ODELIA"
 save_dir="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/ODELIA_Seg_test"
 extra_args=""                    # e.g. "--seg_obj organ --ts_fast --ts_threads 8"  or  "--planner_dir ${save_dir}/Planner"
+# extra_args="--seg_obj organ --ts_fast --ts_threads 8" # TotalSegmentator
+# extra_args="--planner_dir ${save_dir}/Planner" # Planned VoxTell
 N_PROC=4                         # processes on this GPU (BiomedParse ~8 GB each; VoxTell and TotalSegmentator need more: start with 1-2)
 N_JOBS=1                         # number of jobs sharing the dataset = size of #SBATCH --array (1 without an array)
 USE_SRUN=0                       # 1 = start each process with "srun --overlap" (only if plain python fails with an MPI error)
