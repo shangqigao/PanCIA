@@ -7,26 +7,26 @@
 #SBATCH --ntasks=1
 ##SBATCH --cpus-per-task=32
 ## optional job array: several jobs (one GPU each) share one dataset; set N_JOBS in the segmentation block to the array size
-##SBATCH --array=0-3
-##SBATCH --time=0-36:00:00
-#SBATCH --time=0-00:10:00
+#SBATCH --array=0-1
+#SBATCH --time=0-36:00:00
+##SBATCH --time=0-00:10:00
 ##SBATCH -p cclake
 ##SBATCH -p cclake-himem
 #SBATCH -p ampere
 #SBATCH --gres=gpu:1
-#SBATCH --qos=intr
+##SBATCH --qos=intr
 
 ## activate environment
 source ~/.bashrc
-conda activate PanCIA
+# conda activate PanCIA
 # conda activate /home/sg2162/rds/hpc-work/miniconda3/Qwen
 # conda activate /home/sg2162/rds/hpc-work/miniconda3/voxtell
 
 # conda activate /home/sg2162/rds/hpc-work/miniconda3/nninteractive 
 # export NNINTERACTIVE_MODEL_DIR=/home/sg2162/rds/hpc-work/PanCIA/checkpoints/nninteractive_models
 
-# conda activate /home/sg2162/rds/hpc-work/miniconda3/totalseg
-# export TOTALSEG_HOME_DIR=/home/sg2162/rds/hpc-work/PanCIA/checkpoints/TotalSegmentator
+conda activate /home/sg2162/rds/hpc-work/miniconda3/totalseg
+export TOTALSEG_HOME_DIR=/home/sg2162/rds/hpc-work/PanCIA/checkpoints/TotalSegmentator
 
 export OMPI_ALLOW_RUN_AS_ROOT=1
 export OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1
@@ -125,15 +125,15 @@ stdbuf -oL -eL echo "Starting job at $(date)"
 # ---------------- segmentation: several processes on one GPU, optionally several jobs (4 Dec 2026) ----------------
 # To change dataset or model, edit only this block. Each process runs a different range of images (--start / --end);
 # an image is processed exactly as in a single-process run, so the outputs are the same.
-dataset="ODELIA"                 # MAMAMIA | TCGA | CPTAC | R2Seg | ODELIA | CancerVerseMini | MerlinMini
-model="BiomedParse"              # BiomedParse | VoxTell | TotalSegmentator  (activate the matching conda environment above)
-radiology="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/ODELIA"
-save_dir="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/ODELIA_Seg_test"
-extra_args=""                    # e.g. "--seg_obj organ --ts_fast --ts_threads 8"  or  "--planner_dir ${save_dir}/Planner"
-# extra_args="--seg_obj organ --ts_fast --ts_threads 8" # TotalSegmentator
+dataset="CancerVerseMini"                 # MAMAMIA | TCGA | CPTAC | R2Seg | ODELIA | CancerVerseMini | MerlinMini
+model="TotalSegmentator"              # BiomedParse | VoxTell | TotalSegmentator  (activate the matching conda environment above)
+radiology="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/CancerVerseMini"
+save_dir="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/CancerVerseMini_Seg"
+# extra_args=""                    # e.g. "--seg_obj organ --ts_fast --ts_threads 8"  or  "--planner_dir ${save_dir}/Planner"
+extra_args="--seg_obj organ --ts_fast --ts_threads 8" # TotalSegmentator
 # extra_args="--planner_dir ${save_dir}/Planner" # Planned VoxTell
-N_PROC=4                         # processes on this GPU (BiomedParse ~8 GB each; VoxTell and TotalSegmentator need more: start with 1-2)
-N_JOBS=1                         # number of jobs sharing the dataset = size of #SBATCH --array (1 without an array)
+N_PROC=1                         # processes on this GPU (BiomedParse ~8 GB each; VoxTell and TotalSegmentator need more: start with 1-2)
+N_JOBS=2                         # number of jobs sharing the dataset = size of #SBATCH --array (1 without an array)
 USE_SRUN=0                       # 1 = start each process with "srun --overlap" (only if plain python fails with an MPI error)
 USE_MPS=1                        # 1 = NVIDIA MPS, so the processes compute on the GPU at the same time instead of taking turns
                                  #     (without it 4 BiomedParse processes were no faster than 1: 4 Dec 2026)
