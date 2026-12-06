@@ -7,7 +7,7 @@
 #SBATCH --ntasks=1
 ##SBATCH --cpus-per-task=32
 ## optional job array: several jobs (one GPU each) share one dataset; set N_JOBS in the segmentation block to the array size
-#SBATCH --array=0-1
+##SBATCH --array=0-1
 #SBATCH --time=0-36:00:00
 ##SBATCH --time=0-00:10:00
 ##SBATCH -p cclake
@@ -133,7 +133,7 @@ save_dir="/home/sg2162/rds/rds-eci-act-storage-UhGfSWGGehw/PanCancer/CancerVerse
 extra_args="--seg_obj organ --ts_fast --ts_threads 8" # TotalSegmentator
 # extra_args="--planner_dir ${save_dir}/Planner" # Planned VoxTell
 N_PROC=1                         # processes on this GPU (BiomedParse ~8 GB each; VoxTell and TotalSegmentator need more: start with 1-2)
-N_JOBS=2                         # number of jobs sharing the dataset = size of #SBATCH --array (1 without an array)
+N_JOBS=1                         # number of jobs sharing the dataset = size of #SBATCH --array (1 without an array)
 USE_SRUN=0                       # 1 = start each process with "srun --overlap" (only if plain python fails with an MPI error)
 USE_MPS=1                        # 1 = NVIDIA MPS, so the processes compute on the GPU at the same time instead of taking turns
                                  #     (without it 4 BiomedParse processes were no faster than 1: 4 Dec 2026)
