@@ -11,6 +11,7 @@ sys.path.append(relative_path)
 CHECKPOINT_DIR = os.path.join(relative_path, 'checkpoints')
 
 import time
+import zlib
 import pathlib
 import argparse
 import logging
@@ -43,6 +44,31 @@ def _image_name(img_path, dataset):
     if f'/{dataset}_NIFTI/' in p:
         return p.split(f'/{dataset}_NIFTI/')[-1].replace(".nii.gz", "")
     return pathlib.Path(p).name.replace(".nii.gz", "")
+
+def _nifti_problem(path):
+    """None when the NIfTI file can be read completely, otherwise a short reason (6 Dec 2026).
+    Reads the file once in chunks (little memory): catches truncated or corrupt gzip streams and files that hold less
+    voxel data than the header declares, e.g. after an interrupted copy."""
+    import gzip
+    import nibabel as nib
+    try:
+        img = nib.load(str(path))
+        hdr = img.header
+        # the offset of the voxel data comes from the array proxy (the loaded header reports 0)
+        expected = int(getattr(img.dataobj, 'offset', 0)) + int(np.prod(hdr.get_data_shape())) * hdr.get_data_dtype().itemsize
+        n = 0
+        with (gzip.open if str(path).endswith('.gz') else open)(str(path), 'rb') as f:
+            while True:
+                chunk = f.read(1 << 24)
+                if not chunk:
+                    break
+                n += len(chunk)
+        if n < expected:
+            return f'{n} bytes in the file, {expected} expected'
+    except Exception as exc:          # this function only answers "can it be read"
+        return (str(exc).strip().splitlines() or [type(exc).__name__])[0]
+    return None
+
 
 def extract_radiology_segmentation(
         dataset,
@@ -247,8 +273,9 @@ def extract_BiomedParse_segmentation(dataset, seg_obj, img_paths, text_prompts, 
     if isinstance(modality, str): modality = [modality] * len(img_paths)
     if isinstance(site, str): site = [site] * len(img_paths)
 
+    unreadable = []
     for idx, (img_path, text_prompt) in enumerate(zip(img_paths, text_prompts)):
-        logger.info("Segmenting image: {}/{}...".format(idx + 1, len(img_paths)))
+        logger.info("Segmenting image: {}/{}: {}".format(idx + 1, len(img_paths), img_path))
 
         if isinstance(img_path, list):
             img_name = pathlib.Path(img_path[0]).name.replace("_0000.nii.gz", "")
@@ -270,7 +297,14 @@ def extract_BiomedParse_segmentation(dataset, seg_obj, img_paths, text_prompts, 
             images = [read_dicom(p, is_CT, ct_site, keep_size=True, return_spacing=True) for p in dicom_paths]
             slice_axis, affine = 0, np.eye(4)
         elif format[idx] == 'nifti':
-            images, slice_axis, affine = read_nifti_inplane(img_path, is_CT, ct_site, keep_size=True, return_spacing=True)
+            # 6 Dec 2026: a damaged or incomplete file (e.g. an interrupted copy) is reported and skipped instead of
+            # stopping the whole run; it has no output, so a later run with --skip_exist tries it again
+            try:
+                images, slice_axis, affine = read_nifti_inplane(img_path, is_CT, ct_site, keep_size=True, return_spacing=True)
+            except (OSError, EOFError, zlib.error) as exc:
+                logger.error("UNREADABLE image, skipped: %s (%s)", img_path, str(exc).strip().splitlines()[0])
+                unreadable.append(str(img_path))
+                continue
         else:
             raise ValueError(f'Only support DICOM or NIFTI, but got {format[idx]}')
 
@@ -421,6 +455,8 @@ def extract_BiomedParse_segmentation(dataset, seg_obj, img_paths, text_prompts, 
                 logger.info(f"Saving radiomic features to {save_feat_path}")
                 np.save(save_feat_path, radiomic_feat)
 
+    if unreadable:
+        logger.error("%d UNREADABLE images were skipped (damaged or incomplete files):\n  %s", len(unreadable), "\n  ".join(unreadable))
     return
 
 
@@ -507,8 +543,9 @@ def extract_VoxTell_segmentation(
     save_dir = pathlib.Path(save_dir)
     save_dir.mkdir(parents=True, exist_ok=True)
 
+    unreadable = []       # damaged or incomplete files are reported and skipped, not fatal (6 Dec 2026)
     for idx, img_path in enumerate(img_paths):
-        logger.info("Segmenting image: %s/%s...", idx + 1, len(img_paths))
+        logger.info("Segmenting image: %s/%s: %s", idx + 1, len(img_paths), img_path)
         if format[idx] != "nifti":
             raise ValueError("VoxTell currently supports only NIfTI input")
         if isinstance(img_path, list):
@@ -521,13 +558,19 @@ def extract_VoxTell_segmentation(
         img_name = _image_name(img_path, dataset)
 
         if plan_mode and isinstance(text_prompts[idx], dict):
-            _voxtell_plan_segment(predictor, reader_writer, img_path, img_name, text_prompts[idx], save_dir,
-                                  prompt_batch=prompt_batch, skip_exist=skip_exist)
+            if _voxtell_plan_segment(predictor, reader_writer, img_path, img_name, text_prompts[idx], save_dir,
+                                     prompt_batch=prompt_batch, skip_exist=skip_exist) == 'unreadable':
+                unreadable.append(str(img_path))
             continue
 
         save_mask_path = save_dir / f"{img_name}_{seg_obj}.nii.gz"
         if save_mask_path.exists() and skip_exist:
             logger.info("%s has existed, skip!", save_mask_path.name)
+            continue
+        problem = _nifti_problem(img_path)
+        if problem:
+            logger.error("UNREADABLE image, skipped: %s (%s)", img_path, problem)
+            unreadable.append(str(img_path))
             continue
 
         if seg_obj == "tumor":
@@ -545,6 +588,8 @@ def extract_VoxTell_segmentation(
         os.makedirs(os.path.dirname(save_mask_path), exist_ok=True)
         reader_writer.write_seg(mask, str(save_mask_path), properties)
 
+    if unreadable:
+        logger.error("%d UNREADABLE images were skipped (damaged or incomplete files):\n  %s", len(unreadable), "\n  ".join(unreadable))
     return
 
 def _plan_prompt_list(plan):
@@ -598,6 +643,10 @@ def _voxtell_plan_segment(predictor, reader_writer, img_path, img_name, plan, sa
         logger.info("%s: all %d planned masks exist, skip!", img_name, len(entries))
         return
 
+    problem = _nifti_problem(img_path)
+    if problem:
+        logger.error("UNREADABLE image, skipped: %s (%s)", img_path, problem)
+        return 'unreadable'
     image, properties = reader_writer.read_images([str(img_path)])
     texts = [e['text'] for e in todo]
     vox_ml = float(np.prod(properties['spacing'])) / 1000.0
@@ -851,8 +900,9 @@ def extract_TotalSegmentator_segmentation(
                              touches_boundary=touches))
         return rows
 
+    unreadable = []       # damaged or incomplete files are reported and skipped, not fatal (6 Dec 2026)
     for idx, img_path in enumerate(img_paths):
-        logger.info("Segmenting image: %s/%s...", idx + 1, len(img_paths))
+        logger.info("Segmenting image: %s/%s: %s", idx + 1, len(img_paths), img_path)
         if format[idx] != "nifti":
             raise ValueError("TotalSegmentator currently supports only NIfTI input")
         if isinstance(img_path, list):
@@ -867,6 +917,11 @@ def extract_TotalSegmentator_segmentation(
         table_path = save_dir / f"{img_name}_{seg_obj}_structures.csv"
         if save_mask_path.exists() and table_path.exists() and skip_exist:
             logger.info("%s has existed, skip!", save_mask_path.name)
+            continue
+        problem = _nifti_problem(img_path)
+        if problem:
+            logger.error("UNREADABLE image, skipped: %s (%s)", img_path, problem)
+            unreadable.append(str(img_path))
             continue
 
         img_task = task or ("total_mr" if str(modality[idx]).upper().startswith("MR") else "total")
@@ -912,6 +967,8 @@ def extract_TotalSegmentator_segmentation(
             except Exception as exc:  # licensed tasks raise without a licence key
                 logger.warning("Extra task %s failed for %s: %s", extra, img_name, exc)
 
+    if unreadable:
+        logger.error("%d UNREADABLE images were skipped (damaged or incomplete files):\n  %s", len(unreadable), "\n  ".join(unreadable))
     return
 
 def create_prompts(meta_data):

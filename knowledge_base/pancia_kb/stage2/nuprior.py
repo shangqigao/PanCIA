@@ -171,7 +171,13 @@ class ClassPriors:
         if not PhL:
             return [(1.0,) + self._cell('tumour', None)]
         tot = sum(PhL.values()) or 1.0
-        return [(float(w) / tot,) + self._cell('tumour', tissue_of(h)) for h, w in PhL.items()]
+        out = []
+        for h, w in PhL.items():
+            # interface g (5 Dec 2026, H3): a symmetric composite host '<a>+<b>' mixes its two organs' tissue classes equally;
+            # the g3 node (no KB entity) takes the pooled fallback (H7c). v8.6 keys never contain '+'.
+            parts = str(h).split('+') if isinstance(h, str) and '+' in h else [h]
+            out += [(float(w) / tot / len(parts),) + self._cell('tumour', tissue_of(x)) for x in parts]
+        return out
 
     def organ(self, key):
         return [(1.0,) + self._cell('normal', tissue_of(key))]
