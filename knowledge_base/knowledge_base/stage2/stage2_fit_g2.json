@@ -1,0 +1,316 @@
+{
+ "version": "s2.0",
+ "date": "2026-12-21",
+ "basis": "g2",
+ "eta_names": [
+  "1",
+  "q",
+  "q2",
+  "q>0.25",
+  "q>0.5",
+  "q>0.75",
+  "sd",
+  "sd>-10",
+  "sd>-5",
+  "sd>0",
+  "sd>5",
+  "sd>10",
+  "sd>20",
+  "sd>40",
+  "in_h",
+  "in_o",
+  "dep_h",
+  "dep_h>5",
+  "dep_h>15",
+  "dep_o",
+  "dep_o>5",
+  "dep_o>15",
+  "in_h*sdpos",
+  "in_o*sdpos",
+  "dtp",
+  "dtp>5",
+  "dtp>10",
+  "dtp>20",
+  "thin"
+ ],
+ "samples": "g_samples2",
+ "tumour_from": "anchor",
+ "held_out_site": null,
+ "excluded": [],
+ "settings": [
+  "BP",
+  "VT",
+  "BP+VT"
+ ],
+ "q_curve": "ID",
+ "features": [
+  "I",
+  "D1a",
+  "D1b",
+  "LoG1"
+ ],
+ "nu_prior": {
+  "version": "nu_prior_v1",
+  "kb_version": "0.5.9",
+  "min_n": 100,
+  "excluded": [],
+  "excluded_scans": 160,
+  "variable": "x = log(1/nu), nu in [2, 100]",
+  "key": "modality (CT | MR) x host tissue_class (parenchymal | hollow | aerated); other -> fallback",
+  "tumour": {
+   "cells": {
+    "CT / aerated": {
+     "mean_x": -2.8077,
+     "sd_x": 0.9486,
+     "nu_at_mean": 16.57,
+     "n_sites": 1,
+     "sites": "lung",
+     "n_scans": 366,
+     "n_components": 745
+    },
+    "CT / hollow": {
+     "mean_x": -3.4297,
+     "sd_x": 0.9486,
+     "nu_at_mean": 30.87,
+     "n_sites": 1,
+     "sites": "colon",
+     "n_scans": 76,
+     "n_components": 85
+    },
+    "CT / parenchymal": {
+     "mean_x": -3.9375,
+     "sd_x": 0.946,
+     "nu_at_mean": 51.29,
+     "n_sites": 3,
+     "sites": "kidney, liver, pancreas",
+     "n_scans": 534,
+     "n_components": 809
+    },
+    "MR / hollow": {
+     "mean_x": -2.644,
+     "sd_x": 0.9466,
+     "nu_at_mean": 14.07,
+     "n_sites": 2,
+     "sites": "cervix, urinary_bladder",
+     "n_scans": 105,
+     "n_components": 135
+    },
+    "MR / parenchymal": {
+     "mean_x": -3.0505,
+     "sd_x": 0.9466,
+     "nu_at_mean": 21.13,
+     "n_sites": 2,
+     "sites": "breast, prostate",
+     "n_scans": 95,
+     "n_components": 140
+    }
+   },
+   "fallback": {
+    "mean_x": -3.1729,
+    "sd_x": 1.1045,
+    "nu_at_mean": 23.88
+   },
+   "variance": {
+    "within_site": 0.8846,
+    "between_site": 0.0077,
+    "between_site_df": 4.0,
+    "between_cell": 0.2723
+   }
+  },
+  "normal": {
+   "cells": {
+    "CT / aerated": {
+     "mean_x": -3.526,
+     "sd_x": 1.0858,
+     "nu_at_mean": 33.99,
+     "n_sites": 1,
+     "sites": "lung",
+     "n_scans": 373,
+     "n_components": 1068
+    },
+    "CT / hollow": {
+     "mean_x": -2.2168,
+     "sd_x": 1.0858,
+     "nu_at_mean": 9.18,
+     "n_sites": 1,
+     "sites": "colon",
+     "n_scans": 68,
+     "n_components": 101
+    },
+    "CT / parenchymal": {
+     "mean_x": -3.4301,
+     "sd_x": 1.0718,
+     "nu_at_mean": 30.88,
+     "n_sites": 3,
+     "sites": "kidney, liver, pancreas",
+     "n_scans": 513,
+     "n_components": 1007
+    },
+    "MR / hollow": {
+     "mean_x": -3.187,
+     "sd_x": 1.0756,
+     "nu_at_mean": 24.22,
+     "n_sites": 2,
+     "sites": "cervix, urinary_bladder",
+     "n_scans": 102,
+     "n_components": 147
+    },
+    "MR / parenchymal": {
+     "mean_x": -3.0936,
+     "sd_x": 1.0858,
+     "nu_at_mean": 22.06,
+     "n_sites": 1,
+     "sites": "prostate",
+     "n_scans": 7,
+     "n_components": 8
+    }
+   },
+   "fallback": {
+    "mean_x": -3.0822,
+    "sd_x": 1.2342,
+    "nu_at_mean": 21.81
+   },
+   "variance": {
+    "within_site": 1.0747,
+    "between_site": 0.0564,
+    "between_site_df": 3.0,
+    "between_cell": 0.3209
+   }
+  }
+ },
+ "eta": [
+  -1.3890896983954253,
+  0.8021842179320842,
+  0.7148847529796174,
+  1.0724755366785166,
+  1.2693915676379652,
+  1.7846263988954207,
+  -0.07654522680812217,
+  -0.07336575542675682,
+  -0.06359454402218329,
+  -0.05338071856912328,
+  0.00523664851039593,
+  0.047584396940594444,
+  0.06547307588610463,
+  0.05845399421549351,
+  0.7716173369047581,
+  0.49239624873102283,
+  -0.016389660141301048,
+  0.003776550970171258,
+  0.019991333145685866,
+  -0.04764260811625397,
+  0.07237655244336325,
+  0.041462128959224444,
+  0.010818750795897693,
+  -0.06824715004274091,
+  -0.02579741829473746,
+  0.02691931630870895,
+  0.04007147316305214,
+  0.03272640014077468,
+  -3.112374135494058
+ ],
+ "eta_fit": {
+  "success": true,
+  "nll": 0.04540325127609079,
+  "iters": 75
+ },
+ "r_mm": 20.85357666015625,
+ "a_w": 0.3253695404923593,
+ "b_w": 0.07499116119669619,
+ "nu": 8.612324657495071,
+ "K_max": 4,
+ "alpha0": 0.25,
+ "nw_beta0": 1.0,
+ "nw_nu0": 6.0,
+ "l2": 0.0001,
+ "omega": {
+  "n": 2197,
+  "median": 2.7095758339322735
+ },
+ "nu_from": "/Users/sg2162/Library/CloudStorage/OneDrive-UniversityofCambridge/backup/project/PanCIA/knowledge_base/knowledge_base/stage2/stage2_fit_agent_beyond.json",
+ "nu_source": "WHOLE TUMOUR, without v3 scans (s2f_nu_refit.py, F0)",
+ "hosts": {
+  "lesions": 2996,
+  "unknown": 0,
+  "notes": {
+   "": 2996
+  },
+  "true_host_in_S": 0.9836448598130841
+ },
+ "files_per_site": {
+  "breast": 289,
+  "pancreas": 287,
+  "colon": 285,
+  "lung": 262,
+  "liver": 253,
+  "kidney": 250,
+  "urinary_bladder": 249,
+  "cervix": 178,
+  "prostate": 144
+ },
+ "rows": 2193862,
+ "calibration_in_sample": [
+  {
+   "bin": "0.0-0.1",
+   "mean_p": 0.005464080178520414,
+   "freq": 0.004503869925544007,
+   "weight": 0.9467689827552658
+  },
+  {
+   "bin": "0.1-0.2",
+   "mean_p": 0.11917466195170497,
+   "freq": 0.22810229689871073,
+   "weight": 0.008627747448085667
+  },
+  {
+   "bin": "0.2-0.3",
+   "mean_p": 0.2587644459338165,
+   "freq": 0.2986283583035809,
+   "weight": 0.0011472003980251076
+  },
+  {
+   "bin": "0.3-0.4",
+   "mean_p": 0.35211683769410274,
+   "freq": 0.3739690389245129,
+   "weight": 0.0018637051137442861
+  },
+  {
+   "bin": "0.4-0.5",
+   "mean_p": 0.4517584440258923,
+   "freq": 0.45038392805584343,
+   "weight": 0.002240529743068464
+  },
+  {
+   "bin": "0.5-0.6",
+   "mean_p": 0.552219011017801,
+   "freq": 0.5632546531575184,
+   "weight": 0.0025959684505914636
+  },
+  {
+   "bin": "0.6-0.7",
+   "mean_p": 0.6518387272025508,
+   "freq": 0.624586291261453,
+   "weight": 0.0035428974757217234
+  },
+  {
+   "bin": "0.7-0.8",
+   "mean_p": 0.7531600461280166,
+   "freq": 0.7155792538381542,
+   "weight": 0.005517520132098272
+  },
+  {
+   "bin": "0.8-0.9",
+   "mean_p": 0.8547396963464124,
+   "freq": 0.8452485328879104,
+   "weight": 0.010599648047353737
+  },
+  {
+   "bin": "0.9-1.0",
+   "mean_p": 0.9460217908604003,
+   "freq": 0.9616352906274944,
+   "weight": 0.01709580043604507
+  }
+ ],
+ "nu_excluded_v3_scans": 160,
+ "derived_from": "g2 fit; nu fields of stage2_fit_g_nov3.json"
+}

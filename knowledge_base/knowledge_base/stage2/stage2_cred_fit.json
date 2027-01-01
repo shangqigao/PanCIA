@@ -1,0 +1,180 @@
+{
+ "date": "2027-01-01",
+ "features": [
+  "n_mem",
+  "ltot",
+  "lml",
+  "lel",
+  "sph",
+  "lthick",
+  "lnsl",
+  "lld",
+  "measurable",
+  "dom_share",
+  "V",
+  "R",
+  "lgn",
+  "lp",
+  "a_dloc_I",
+  "a_dlogs_I",
+  "a_dlogs_D1",
+  "a_dlogs_LoG",
+  "a_dlognu_I",
+  "a_dlognu_D1",
+  "a_dlognu_LoG",
+  "a_lognu_ring_I",
+  "a_lognu_ring_D1",
+  "a_dloc_shell_I",
+  "a_dlogs_shell_I",
+  "a_core_rim_I",
+  "abs_dloc",
+  "abs_shell",
+  "w_lvr",
+  "w_occ",
+  "w_in_share",
+  "w_rel_thick",
+  "w_rel_depth",
+  "w_rel_depth_max",
+  "w_border",
+  "w_out_mm",
+  "top_lvr",
+  "top_occ",
+  "top_in_share",
+  "top_rel_thick",
+  "top_rel_depth",
+  "top_rel_depth_max",
+  "top_border",
+  "top_out_mm",
+  "n_hosts",
+  "sp_max",
+  "sp_entropy",
+  "hg_lvox"
+ ],
+ "unit": "accepted group",
+ "offset_scale": "logit",
+ "n_groups": 2749,
+ "n_scans": 752,
+ "sites": [
+  "breast",
+  "cervix",
+  "colon",
+  "kidney",
+  "liver",
+  "lung",
+  "pancreas",
+  "prostate",
+  "urinary_bladder"
+ ],
+ "targets": {
+  "g_in": {
+   "phi_id": 4.004217888336957,
+   "phi_ood": 4.158891003341521,
+   "tau": 0.4071441819496004,
+   "site_offsets": {
+    "breast": 0.1396,
+    "cervix": -0.3006,
+    "colon": 0.6648,
+    "kidney": 0.4666,
+    "liver": 0.1856,
+    "lung": 0.007,
+    "pancreas": -0.5836,
+    "prostate": -0.6035,
+    "urinary_bladder": 0.1631
+   },
+   "n": 2749,
+   "held_out_site": {
+    "breast": {
+     "phi": 4.164,
+     "tau": 0.419
+    },
+    "cervix": {
+     "phi": 4.203,
+     "tau": 0.455
+    },
+    "colon": {
+     "phi": 4.072,
+     "tau": 0.357
+    },
+    "kidney": {
+     "phi": 3.817,
+     "tau": 0.379
+    },
+    "liver": {
+     "phi": 4.293,
+     "tau": 0.44
+    },
+    "lung": {
+     "phi": 4.079,
+     "tau": 0.44
+    },
+    "pancreas": {
+     "phi": 4.015,
+     "tau": 0.44
+    },
+    "prostate": {
+     "phi": 4.618,
+     "tau": 0.397
+    },
+    "urinary_bladder": {
+     "phi": 4.019,
+     "tau": 0.422
+    }
+   }
+  },
+  "g_out": {
+   "phi_id": 6.774922027198193,
+   "phi_ood": 7.925967070068846,
+   "tau": 0.6324992989561636,
+   "site_offsets": {
+    "breast": 0.6107,
+    "cervix": -0.1339,
+    "colon": 0.584,
+    "kidney": 0.6203,
+    "liver": -0.0077,
+    "lung": -1.0695,
+    "pancreas": 0.4486,
+    "prostate": -1.0158,
+    "urinary_bladder": 0.378
+   },
+   "n": 2749,
+   "held_out_site": {
+    "breast": {
+     "phi": 7.579,
+     "tau": 0.641
+    },
+    "cervix": {
+     "phi": 7.51,
+     "tau": 0.715
+    },
+    "colon": {
+     "phi": 7.382,
+     "tau": 0.627
+    },
+    "kidney": {
+     "phi": 7.632,
+     "tau": 0.625
+    },
+    "liver": {
+     "phi": 7.95,
+     "tau": 0.69
+    },
+    "lung": {
+     "phi": 8.913,
+     "tau": 0.542
+    },
+    "pancreas": {
+     "phi": 7.598,
+     "tau": 0.678
+    },
+    "prostate": {
+     "phi": 8.404,
+     "tau": 0.517
+    },
+    "urinary_bladder": {
+     "phi": 7.441,
+     "tau": 0.682
+    }
+   }
+  }
+ }
+}

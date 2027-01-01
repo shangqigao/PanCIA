@@ -1,0 +1,9 @@
+{
+ "date": "2026-12-31",
+ "sigma_zeta": 0.7,
+ "ell_mm": 5.0,
+ "kappa": 1.0736,
+ "field": "isotropic voxel field, C = D A^-3 D (fieldV.VoxField, order 3)",
+ "source": "s2v_field_fit2.py 2574f7b2, route ID, BP+VT + BP + VT pooled, 18 training scans, blocks 16 mm; pooled optimum (5 mm, 0.7), not distinguishable from (5 mm, 0.85)",
+ "note": "residual field of the posterior given g: a_v = kappa Phi^-1(pi~_v) + sigma_zeta zeta_v (no voxel-wise noise in a, 1 Jan 2027); the expert label adds voxel-wise noise of variance kappa^2 - sigma_zeta^2, so its probability is pi~_v; zeta is not separable from the smooth expert perturbation e with one expert per scan"
+}

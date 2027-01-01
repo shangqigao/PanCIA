@@ -257,8 +257,7 @@ The user chooses the mode for the cohort: detection for cancer cohorts, where a 
 screening cohorts, where most scans are tumor-free. The choice acts as the prior. Non-measurable candidates and candidates
 outside every organ are never accepted. They are left uncertain unless their group is rejected, and are reported. The
 cancer type never enters stage~1 as a feature: it prompts the tumor agents and the organ plan
-(Section~\ref{sec:agents}) and selects the version (below). [TBD: interface to stage~2 for the new stage~1, i.e.\ candidate extents from the members of
-each accepted or uncertain group.]
+(Section~\ref{sec:agents}) and selects the version (below). Stage~2 receives the accepted groups only; the uncertain and rejected groups are reported (Section~\ref{sec:stage2}).
 
 \begin{table}[t]
 \centering\small
@@ -346,20 +345,48 @@ tumour (blue).}
 
 \subsection{Stage 2: voxel-wise Bayesian tumor segmentation}
 \label{sec:stage2}
-Stage~1 reasons globally, over relations between tumor units and organs, and its extents are choices among the agents'
-outlines. Stage~2 works locally on every accepted and uncertain lesion: where exactly the tumor is, which voxels the agents
-included wrongly or missed, and how the tumor is composed. It reads only stage-1 outputs, never the agents' masks, so it is
-agent-agnostic. The host is now \emph{known with uncertainty}: $P(h\mid L)$ over $\mathcal{S}_L$ is a fixed prior, and the
-anatomy stays cut. No voxel is fixed to tumor in advance: the mask is latent, with a prior learned from expert data.
+% Interface g (5-6 Dec 2026; claude/stage2_interface_g_*): accepted groups of the frozen S0+, normalised calibrated member scores,
+% anatomy-only host credible set; stage 2 refitted on real agent outlines (S6) and validated against the outline (S7).
+Stage~1 reasons globally, over relations between candidates and organs, and decides which candidate groups are tumors.
+Stage~2 works locally on every group that stage~1 accepts: where exactly the tumor is, which voxels the agents included
+wrongly or missed, and how the tumor is composed. It does not judge existence again. It reads only the stage-1 outputs and the
+anatomy, never which agent drew an outline, so it is agent-agnostic. The host is \emph{known with uncertainty}: a credible set
+$\mathcal{S}_L$ with probabilities $P(h\mid L)$ estimated from the anatomy alone. No voxel is fixed to tumor in advance: the
+mask is latent, with a prior learned from expert annotations.
 
-\paragraph{Stage-1 extent marginal.} The candidate extents and their prior are summarised per voxel,
+\paragraph{Stage-1 inputs.} A lesion $L$ is an accepted group $g$. Its outline is the union of its members,
+$\xi_L=\bigcup_{c\in g}c$, and the members play the role of anchors. Every member keeps its classifier score $p_c$, calibrated
+by isotonic regression on the members of accepted groups (strict truth, sites weighted equally, one curve for the three agent
+settings and one per threshold set, in distribution and out of distribution). The extent marginal is the calibrated score
+normalised within the group,
 \begin{equation}
 \label{eq:qv}
-q^a_v=\sum_{\xi\in\mathcal{X}_a}w^0_a(\xi)\,\mathbf{1}[v\in\xi],\qquad
-q^L_v=1-\prod_{a\in L}\bigl(1-q^a_v\bigr),
+q^L_v=\frac{\tilde p_{c}}{\max_{c'\in g}\tilde p_{c'}}\quad\text{for }v\in c\in g,\qquad q^L_v=0\ \text{elsewhere},
 \end{equation}
-which is $1$ on the anchors, decreases outward and is $0$ beyond every candidate, so stage~2 does not commit to the chosen
-extent.
+so a single-member group has $q^L=1$ on its outline, and a weaker fragment is down-weighted relative to the strongest member
+of its lesion. Only the order of the members matters: the calibrated scores differ in level between sites, their normalised
+values do not (Appendix~\ref{sec:stage2_details}).
+
+\paragraph{Host credible set.} The candidate hosts are the whole organs that the anatomy layer segments within $60$\,mm of
+$\xi_L$, and the unresolved pelvic node when the scan has one (Section~\ref{sec:conditional_reasoning}). Knowledge-base regions
+are not candidates: in the pelvis they are too wide to locate a host. Each candidate $h$ is described on the outline by the
+shares of $\xi_L$ in its core and in its territory, the share of a two-sided $3$\,mm band around $\xi_L$ in its territory,
+the position of $\xi_L$ (inside, straddling or exophytic), the reliability $\mu_h$ of its mask and $\log(1+d)$, with $d$ the
+distance from $\xi_L$ to its territory. The host probability is a conditional logit,
+\begin{equation}
+\label{eq:host_g}
+P(h\mid L)=\frac{\exp\bigl(\beta^\top\phi_L(h)\bigr)}{\sum_{h'}\exp\bigl(\beta^\top\phi_L(h')\bigr)},
+\end{equation}
+with $\beta$ fitted on a testbed of expert organ labels: the real agent outlines of $447$ training scans of the five
+collections with organ labels, with the organ masks perturbed as segmentation errors (an organ excluding or including the
+tumor, leaking into a neighbour or partly missing), collections weighted equally. An organ that several masks name (a whole
+liver and a lobe, say) is one alternative, scored by its best mask. A tumor inside organ $X$ that touches a neighbour $Y$
+looks the same whether $X$ hosts it or $X$'s mask has swallowed $Y$'s tumor; when the knowledge base relates $X$ and $Y$ by
+\emph{adjacent to} and the outline lies within $3$\,mm of both, the composite ``$X$ or $Y$'' is added as an alternative.
+$\mathcal{S}_L$ is the smallest set of alternatives with probability at least $1-\alpha$ ($\alpha=0.05$), renormalised. A
+composite widens $\mathcal{S}_L$ and the region of Eq.~\eqref{eq:roi}; in the priors of Eqs.~\eqref{eq:spatial_prior}
+and~\eqref{eq:nu_prior} its mass goes to the better-scoring of its two organs, so the prior does not grow into the neighbour.
+No cancer type enters the host set.
 
 % Joint formulation drafted 26 Oct 2026 (Claude, with the user) after the tail study (Appendix C); implemented the same night
 % (features D = 4, per-class MAP nu under the cell priors; pancia_kb/stage2/features.py, vb.py, run.py, nuprior.py).
@@ -369,7 +396,7 @@ its first differences along the two in-plane axes and the in-plane Laplacian of 
 statistics of order $0$, $1$ and $2$; derivatives describe spatial change and depend less on the imaging protocol than the
 intensity level. Each voxel has a label $Z_v\in\{0,1,\dots,K_{\max}\}$, background or one of $K_{\max}$ tumor components, with
 tumor indicator $t_v=\mathbf{1}[Z_v\ge1]$, and a latent scale $u_v>0$. Given the stage-1 outputs $\mathcal{O}_1$ (the extent
-marginal, the chosen extent, the credible hosts with $P(h\mid L)$, and the anatomy), the joint distribution is
+marginal, the outline, the credible hosts with $P(h\mid L)$, and the anatomy), the joint distribution is
 \begin{equation}
 \label{eq:joint}
 \begin{aligned}
@@ -391,11 +418,12 @@ outlines by characteristic distances and invade neighbours. The prior probabilit
 \label{eq:spatial_prior}
 \pi^L_v=P(t_v=1)=\sum_{h\in\mathcal{S}_L}P(h\mid L)\;\sigma\bigl(\eta^\top\psi_v(h)\bigr),
 \end{equation}
-a mixture over the credible hosts, where $\psi_v(h)$ is a fixed basis of $q^L_v$, the signed distance to the chosen extent,
-the territory of $v$ relative to $h$ and its depth inside that organ. Lesions whose regions overlap are inferred jointly, with
-$\pi_v=1-\prod_L(1-\pi^L_v)$. The weights $\eta$ are fitted on expert tumors with simulated agent outlines that over- and
-under-segment; every simulated outline surrounds a real tumor, so Eq.~\eqref{eq:spatial_prior} is a prior on \emph{extent}
-given that the lesion is a tumor, not on existence. It gives positive probability beyond the agents' outlines, which is what
+a mixture over the credible hosts, where $\psi_v(h)$ is a fixed basis of $q^L_v$, the signed distance to the outline
+$\xi_L$, the distance across slices, the territory of $v$ relative to $h$ and its depth inside that organ. Lesions whose
+regions overlap are inferred jointly, with $\pi_v=1-\prod_L(1-\pi^L_v)$. The weights $\eta$ are fitted on the true accepted
+groups of the R2Seg training scans, with the agents' real outlines, the out-of-fold stage-1 decisions and expert tumor labels as
+$t_v$, and with $\psi_v$ computed for the lesion's true host; every training lesion is a real tumor, so
+Eq.~\eqref{eq:spatial_prior} is a prior on \emph{extent} given that the lesion is a tumor, not on existence. It gives positive probability beyond the agents' outlines, which is what
 allows recall. Neighbouring tumor indicators are coupled by a Potts term with latent edge weights \cite{gao2023bayeseg},
 \begin{equation}
 \label{eq:mrf}
@@ -444,21 +472,28 @@ $K_{\max}=4$.
 
 \paragraph{Inference and outputs.} The posterior is approximated by mean-field variational Bayes,
 $q(Z)\,q(u)\,q(\theta)\,q(\boldsymbol\rho)\,q(\omega)$, with closed-form updates \cite{gao2023bayeseg}; each $\nu_j$ is a point
-estimate maximising the lower bound plus its log prior (Eq.~\eqref{eq:nu_update}). Inference starts from $q(t_v=1)=q^L_v$. The
+estimate maximising the lower bound plus its log prior (Eq.~\eqref{eq:nu_update}). Inference starts from the members
+($q(t_v=1)=1$) and from the spatial prior elsewhere, and the tumor components take their within-scan appearance priors from the
+members. The
 outputs are the voxel tumor posterior $p_v=q(t_v=1)$; the refined tumor $\hat Z_L$, the components of $\{p_v\ge\tfrac12\}$ that
-meet an anchor of $L$; the component posteriors, an intra-tumoral substructure map, with each component's tail weight $\nu_k$;
+meet a member of $L$; the component posteriors, an intra-tumoral substructure map, with each component's tail weight $\nu_k$;
 and an atypicality map $1/\mathbb{E}[u_v]$, which marks voxels unlike the rest of their component (for example calcification,
-haemorrhage or vessels inside a tumor). Relative to the chosen extent, $\hat Z_L$ gives the voxels trimmed from and recalled
-beyond the agents' outlines; components that meet no anchor are reported as new candidates without a decision.
+haemorrhage or vessels inside a tumor). Relative to the outline, $\hat Z_L$ gives the voxels trimmed from and recalled
+beyond it; components that meet no member are reported as new candidates without a decision.
 
-\paragraph{Control.} Because no voxel is fixed, the image may prefer background alone. On the anchor neighbourhood $N_L$
-we compute the approximate Bayes factor
+\paragraph{Control.} Because no voxel is fixed, the image may prefer background alone. On the neighbourhood
+$N_L=\xi_L\oplus r$ we compute the approximate Bayes factor
 \begin{equation}
 \label{eq:stage2_bf}
 \log\widehat{\mathrm{BF}}_L=\mathcal{L}_{N_L}(\text{tumor and background})-\mathcal{L}_{N_L}(\text{background only}),
 \end{equation}
 with $\mathcal{L}$ the variational lower bound and both models given the same flexibility. If $\widehat{\mathrm{BF}}_L<1$
-the lesion is flagged and its stage-1 extent is kept. The stage-1 decision is not changed.
+the lesion is flagged; the stage-1 decision is not changed.
+
+\paragraph{Reported mask.} Whether $\hat Z_L$ or the outline $\xi_L$ is reported as the lesion's mask is decided per modality
+and tissue class of the most probable host, by a held-out comparison whose rule was fixed before it was run
+(Section~\ref{sec:s2_results}): $\hat Z_L$ for pelvic MR lesions whose host is the unresolved node, the outline elsewhere. The
+voxel posterior, the components, the atypicality map and the flag are reported for every lesion.
 
 %====================================================================================================================
 \section{Experiments and Results}
@@ -1014,6 +1049,117 @@ only in models applied to the types they were trained on, which is why SA+, thou
 not the model applied to an unseen type.
 % ===================== end of stage-1 development =====================
 
+\subsection{Stage 2 on R2Seg}
+\label{sec:s2_results}
+% S5 (H8), S6 and S7 of claude/stage2_interface_g_plan_2026-12-05.md; results docs claude/stage2_interface_g_S5_H8_results,
+% _S6_results, _S7_results (5-6 Dec 2026). S7 gate pre-registered in claude/stage2_interface_g_S7_gate_2026-12-06.md.
+Stage~2 was evaluated on the training scans in three steps, each holding out what it evaluates: the host credible set on real
+anatomy, the spatial prior on held-out sites, and stage~2 itself against the outline it starts from, with a decision rule
+fixed before that comparison was run. The held-back sample v3 was not used.
+
+\paragraph{Host credible set on real anatomy.} For each training scan, the largest expert lesion with a defined host was
+matched to the accepted group that overlaps it most, in each agent setting (lesions reached by no accepted group are counted
+and left out). Its true host is the expert-labelled organ it touches where organ labels exist, and otherwise the site's organ
+(breast on either side, bladder, colon or rectum, lung); for cervix and prostate the unresolved pelvic node also counts as
+correct. Every site met the condition fixed in advance, that the coverage of the credible set is not lower than the top-1
+accuracy of the earlier argmax-overlap host by more than one lesion (Table~\ref{tab:s2_host}). No lesion whose argmax host was
+right was missed by the credible set; of the $126$ lesion--settings whose argmax host was wrong, the set covered $112$. The $14$
+it missed are lung lesions whose outline lies in the mediastinum or hilum while the expert label is the lung. The price is a
+wider set (mean $2$--$3.7$ alternatives) and, in $27$ lesion--settings, a most probable host that is a neighbour of the true
+one (a renal-hilar node before the kidney, the vagina before the uterus), which moves the prior mass of
+Eq.~\eqref{eq:spatial_prior} to that neighbour. Sites never used to fit $\beta$ (breast, bladder, colon, prostate) behaved like
+the others.
+
+\begin{table}[t]
+\centering\small
+\caption{Host credible set on real anatomy (training scans, accepted groups of S0+, three agent settings pooled). Top-1: the
+argmax-overlap host of the earlier design and the most probable host now; coverage: the true host in the credible set
+($\alpha=0.05$); set size: alternatives in the set (composites count both organs).}
+\label{tab:s2_host}
+\begin{tabular}{lrrrrr}
+\hline
+Site & Lesions & Top-1, argmax & Top-1 & Coverage & Set size\\
+\hline
+Breast & 98 & 1.000 & 0.997 & 1.000 & 1.97\\
+Cervix & 64 & 0.848 & 0.843 & 1.000 & 3.07\\
+Colon & 98 & 0.923 & 0.951 & 1.000 & 2.27\\
+Kidney & 86 & 0.972 & 0.940 & 1.000 & 2.65\\
+Liver & 78 & 1.000 & 1.000 & 1.000 & 2.10\\
+Lung & 86 & 0.772 & 0.809 & 0.942 & 3.74\\
+Pancreas & 98 & 1.000 & 0.997 & 1.000 & 3.01\\
+Prostate & 53 & 0.963 & 0.963 & 1.000 & 2.01\\
+Bladder & 83 & 0.958 & 0.958 & 1.000 & 2.53\\
+\hline
+\end{tabular}
+\end{table}
+
+\paragraph{Spatial prior on held-out sites.} Fitted without the site and scored on its true accepted groups
+(Table~\ref{tab:s2_prior}), the prior has a lower Brier score than the outline itself at every site, and its log loss is
+at or below that of the earlier prior (fitted on two-agent anchors) at eight of nine sites. Between $8\%$ (kidney) and $45\%$
+(prostate) of the tumour lies outside the outline; the prior gives it $0.05$--$0.10$ on average, against $0.006$ for
+non-tumour voxels outside. Fitting on two agent settings and scoring the third changes the log loss by at most $0.002$, so one
+prior serves all settings. At reference points, the fitted prior is $0.85$ inside a member, $0.34$ inside a member with half
+the group's top score, $0.046$ at $5$\,mm outside the outline in the host and $0.001$ at $20$\,mm.
+
+\begin{table}[t]
+\centering\small
+\caption{Spatial prior held out by site (fold fit without the site; scores calibrated without it). Outline: $\pi=1$ inside
+$\xi_L$, $0$ outside. Beyond $\xi$: share of the expert tumour outside the outline, and the mean prior there.}
+\label{tab:s2_prior}
+\begin{tabular}{lrrrrr}
+\hline
+Site & Log loss & Brier & Brier, outline & Tumour beyond $\xi$ & Prior there\\
+\hline
+Breast & 0.018 & 0.0045 & 0.0060 & 0.13 & 0.10\\
+Cervix & 0.091 & 0.0265 & 0.0349 & 0.19 & 0.06\\
+Colon & 0.027 & 0.0075 & 0.0099 & 0.12 & 0.08\\
+Kidney & 0.075 & 0.0171 & 0.0185 & 0.08 & 0.06\\
+Liver & 0.031 & 0.0072 & 0.0091 & 0.10 & 0.08\\
+Lung & 0.046 & 0.0116 & 0.0147 & 0.21 & 0.05\\
+Pancreas & 0.040 & 0.0115 & 0.0168 & 0.14 & 0.10\\
+Prostate & 0.051 & 0.0138 & 0.0194 & 0.45 & 0.07\\
+Bladder & 0.041 & 0.0107 & 0.0142 & 0.11 & 0.08\\
+\hline
+\end{tabular}
+\end{table}
+
+\paragraph{Stage~2 against the outline.} Twenty scans per site (180), in a fixed order, were run through stage~2 with the site
+held out from every fitted quantity, in the three agent settings and with all accepted groups ($668$ true, $317$ false and
+$297$ unscored, outside the scored scope or only partly overlapping a tumour). The rule was fixed before the run: per cell (modality $\times$ tissue class of the most probable host), the
+site-weighted paired difference $\Delta$ of the Dice of $\hat Z_L$ and of the outline against the expert tumour the group
+overlaps decides; $\hat Z_L$ is reported where $\Delta\ge0$, the outline otherwise, and a cell with fewer than ten true lesions
+or two sites keeps the outline. $\hat Z_L$ replaced the outline in one cell, pelvic MR lesions whose host is the unresolved
+node ($\Delta=+0.003$); it was slightly worse in every other cell with enough data, most in CT parenchymal hosts
+($\Delta=-0.017$), where liver tumours were trimmed (Table~\ref{tab:s2_gate}). Stage~2 stayed close to the outline throughout:
+it recalled at most $6\%$ of the tumour beyond the outline, although the prior allows more, and it removed $2\%$ of the volume
+of false accepted groups ($1{,}773$ against $1{,}812$\,ml). The Bayes factor flagged $52\%$ of the false and $38\%$ of the
+true accepted groups, so it is a weak signal of existence, consistent with its use as a flag only. With the prior centred on
+the outline, the within-scan appearance (intensity and its first and second derivatives) rarely moves a voxel across
+$p_v=\tfrac12$; the observation model, not the prior, limits what stage~2 adds to the extent. The components, the
+atypicality map and the voxel posterior are reported for every lesion; they are not validated here, because no
+substructure annotations exist.
+
+\begin{table}[t]
+\centering\small
+\caption{Stage~2 against the outline (sites held out; true accepted groups; three settings pooled; sites, scans and settings
+weighted equally). $\Delta$: Dice of $\hat Z_L$ minus Dice of the outline, with a $95\%$ interval from resampling scans within
+sites. Decision rule fixed before the run; cells with fewer than ten lesions or two sites are not shown and keep the outline.}
+\label{tab:s2_gate}
+\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrrrl}
+\hline
+Cell & Lesions & Sites & Dice $\hat Z_L$ & Dice $\xi_L$ & $\Delta$ (95\% CI) & Reported\\
+\hline
+CT, parenchymal & 312 & 3 & 0.766 & 0.784 & $-0.017$ ($-0.022$, $-0.014$) & outline\\
+CT, hollow & 61 & 2 & 0.550 & 0.554 & $-0.004$ ($-0.006$, $-0.003$) & outline\\
+CT, lymphoid & 15 & 3 & 0.658 & 0.658 & $-0.000$ ($-0.002$, $0.002$) & outline\\
+MR, hollow & 72 & 2 & 0.699 & 0.700 & $-0.001$ ($-0.004$, $0.001$) & outline\\
+MR, pelvic node & 82 & 3 & 0.678 & 0.675 & $+0.003$ ($0.002$, $0.004$) & $\hat Z_L$\\
+\hline
+\end{tabular}
+\end{table}
+
+
 
 \subsection{Limitations}
 \begin{itemize}
@@ -1039,6 +1185,9 @@ not the model applied to an unseen type.
   \item The tumour-free reference covers two sites (pancreas, prostate; 135 scans), so specificity on tumour-free scans is
   measured only there.
   \item Other or indeterminate lesions are reported but not characterised.
+  \item Stage~2 changes the outline little: with appearance features of intensity and its derivatives, it neither recovers
+  much of the tumour the outlines miss nor removes much false volume, so the outline is reported in all but one cell. Its
+  intra-tumoral components are not validated, for lack of substructure annotations.
   \item The stage-2 tail-weight prior has no expert tumours of neural, musculoskeletal, haematolymphoid or diffuse tissues
   (brain, bone, muscle, lymph nodes, fat); tumours hosted there receive the pan-cancer prior. Its MR row is estimated mostly on
   T2-weighted scans.
@@ -1831,24 +1980,45 @@ decision and any override, and the flags (missing normal reference, skipped cont
 % background mixing weights per voxel type, multi-lesion simulation with uniform claim subsets, TS anatomy for fitting,
 % sites weighted equally, matched-flexibility Bayes factor, site-fold validation.
 
-\paragraph{Extent marginal.} Every candidate extent contains its anchor, so $q^a_v=1$ on $a$. The lesion marginal $q^L_v$
-(Eq.~\eqref{eq:qv}) combines the anchors of $L$ as if their extents were independent. The chosen extent
-$\hat\xi_L=\bigcup_{a\in L}\hat\xi_a$, $\hat\xi_a=\arg\max_\xi w^0_a(\xi)$, is defined for every accepted or uncertain
-lesion and is the reference against which trimming and recall are reported.
+\paragraph{Members and extent marginal.} The members of a group are the 26-connected components of at least $0.05$\,ml of
+the setting's raw tumor mask (BiomedParse, VoxTell or their voxel union), numbered as in stage~1. The calibration curve of
+Eq.~\eqref{eq:qv} is fitted on the out-of-fold scores of the members of groups accepted in detection mode in tumor scans
+($6{,}810$ members in distribution, $7{,}275$ out of distribution), with strict truth and the sites weighted equally; the
+observed true share rises from $0.25$ at calibrated scores $0.1$--$0.3$ to $0.95$ above $0.9$. The true share differs between
+sites (colon $0.32$, liver $0.94$), so one curve cannot match every site; only the order of the members enters $q^L$. In
+multi-member groups the normalised score of the non-maximal members has median $0.79$ for true and $0.39$ for false
+fragments. An earlier interface built on two-agent anchors and candidate extents is described at the end of this appendix.
 
 \paragraph{Region and clusters.} The model is defined on
 \begin{equation}
 \label{eq:roi}
-R_L=\Bigl(\textstyle\bigcup_{a\in L}a\Bigr)\oplus r\;\cup\;\bigcup_{h\in\mathcal{S}_L}\tilde\Theta_h ,
+R_L=\xi_L\oplus r\;\cup\;\bigcup_{h\in\mathcal{S}_L}\Theta_h ,
 \end{equation}
-restricted to the body, where $\tilde\Theta_h$ is the territory of $h$, joined with its knowledge-base region when $h$ is
-unsegmented or its mask is below the knowledge-base volume range (an organ largely replaced by tumor). The radius $r$ is the
-$95$th percentile, over expert tumors, of the distance from a simulated partial core to the farthest tumor voxel. If the
+restricted to the body, where $\Theta_h$ is the territory of $h$ (for a composite, the union of the two). The radius $r$ is
+the $95$th percentile, over the true accepted groups of the training scans with sites weighted equally, of the distance from the
+members to the farthest voxel of the expert tumor they overlap ($r=20.9$\,mm). If the
 posterior tumor reaches the boundary of $R_L$ inside the body, the region is enlarged by $r$ around it and inference is
 repeated (at most five times). Lesions whose regions overlap are grouped into a cluster $\mathcal{G}$ and inferred jointly on
 $\bigcup_{L\in\mathcal{G}}R_L$, so that parts of one heterogeneous tumor or neighbouring tumors share a boundary instead of
 claiming the same voxels twice. Each lesion keeps its own hosts and spatial prior; the cluster combines them as
 $\pi^{\mathcal{G}}_v=1-\prod_{L\in\mathcal{G}}(1-\pi^L_v)$ and $q^{\mathcal{G}}_v=1-\prod_{L\in\mathcal{G}}(1-q^L_v)$.
+
+\paragraph{Host credible set.} Candidates (Eq.~\eqref{eq:host_g}) are the whole organs of the anatomy layer, built as in
+stage~1 (masks of one organ joined, same-entity contested voxels in the core), within $60$\,mm of the outline, and the
+unresolved pelvic node, whose core and territory are the region it keeps after yielding to every usable organ territory and
+whose $\mu$ is the largest over its member masks. Features: $o_{\mathrm{core}}$ and $o_\Theta$, the shares of $\xi_L$ in the core
+and the territory; $s_{\mathrm{band}}$, the share of the two-sided $3$\,mm band of $\xi_L$ in the territory; the position,
+inside ($o_\Theta\ge0.9$), straddling ($\ge0.1$) or exophytic; $\mu_h$; and $\log(1+d)$, $d\le60$\,mm. The testbed has
+$432$ cases and $6{,}283$ groups (case $\times$ agent setting $\times$ organ-mask scenario); $\beta$ is fitted on the excluding,
+including, leaking and partial scenarios, with the collections weighted equally and an $L_2$ penalty of $0.5$; composites and
+the scenarios with a swallowed or missing host are evaluated only. Fitted $\beta$: $o_{\mathrm{core}}$ $0.36$, $o_\Theta$
+$1.78$, $s_{\mathrm{band}}$ $1.31$, inside $0.65$, straddling $1.54$, exophytic $-2.19$, $\mu$ $0$, $\log(1+d)$ $-2.32$.
+Held out by collection, the most probable alternative contains the true host in $0.99$--$1.00$ of the ordinary scenarios; when
+the neighbour's mask has swallowed the tumor, the coverage of the credible set rises from $0.22$ without composites to $0.87$
+with them. Fitting on one agent's outlines and testing on the other's gives the same top-1, coverage and set size. The
+composite rule (only between the best-scoring organ and its knowledge-base neighbours within $3$\,mm) and the transfer of a
+composite's mass to its better-scoring organ in the priors were fixed before the validation on real anatomy
+(Section~\ref{sec:s2_results}).
 
 \paragraph{Features.} The normalised intensity, its first differences along the two in-plane axes and the in-plane
 Laplacian of Gaussian at $\sigma=1$\,mm ($D=4$), chosen from the tail study below: order-$1$ and order-$2$ statistics at fine
@@ -1857,31 +2027,32 @@ the body. On the phantom of the self-test, these features recover a tumor with a
 $0.986$ (fixed $\nu$) and $0.999$ (with the tail prior), against $0.918$ with the earlier features (smoothed intensity and local
 standard deviation at $2$\,mm).
 
-\paragraph{Spatial prior.} The basis $\psi_v(h)$ (26 terms) contains $q^L_v$, $(q^L_v)^2$ and hinges at $0.25,0.5,0.75$; the
-signed distance to $\hat\xi_L$ (clipped to $[-30,60]$\,mm) with hinges at $-10,-5,0,5,10,20,40$\,mm; whether $v$ lies in the
-territory of $h$, in another segmented organ or in neither, and whether $h$ is a knowledge-base region; the depth below the
-surface of that organ (hinges at $5$ and $15$\,mm); and interactions of territory with the outward distance. The knots are
-design values. The weights $\eta$ are fitted by $L_2$-penalised ($10^{-4}$) maximum likelihood of the noisy-OR prior
-$\pi_v=1-\prod_L(1-\sigma(\eta^\top\psi_v(L)))$ over a scan's lesions, as at inference, with $\psi_v(L)$ computed for the
-lesion's true host (the site's organ; a knowledge-base region when TotalSegmentator does not segment it). The training data are R2Seg expert
-tumors with TotalSegmentator anatomy (the anatomy available at inference; expert organ labels are used only for validation),
-up to $100$ random usable cases per collection. Every expert tumor of at least $0.5$\,ml is a simulated lesion with its own
-anchors (partial cores) and its own agent claims, so a tumor beyond one lesion's outlines may be another lesion's. The claims
-of an anchor are a uniformly random subset of outline types that over-segment (dilated by $4$\,mm, grown into the host,
-organ-sized, leaking into a neighbour, with a false lobe) or under-segment (the deepest $80\%$, a compact $30$--$70\%$
-sub-region, a truncated stack, the anchor grown by $4$\,mm), so no rate of agent error is set. Every tumor site has equal
-weight, shared equally by its cases, so that frequent cancer types do not dominate the prior.
+\paragraph{Spatial prior.} The basis $\psi_v(h)$ (28 terms) contains $q^L_v$, $(q^L_v)^2$ and hinges at $0.25,0.5,0.75$; the
+signed distance to $\xi_L$ (clipped to $[-30,60]$\,mm) with hinges at $-10,-5,0,5,10,20,40$\,mm; the distance across slices
+to $\xi_L$ (along the thick-slice axis, clipped to $60$\,mm) with hinges at $5,10,20$\,mm; whether $v$ lies in the territory
+of $h$, in another organ of the anatomy layer or in neither; the depth below the surface of that organ (hinges at $5$ and
+$15$\,mm); and interactions of territory with the outward distance. The knots are design values. The weights $\eta$ are fitted
+by $L_2$-penalised ($10^{-4}$) maximum likelihood of the noisy-OR prior $\pi_v=1-\prod_L(1-\sigma(\eta^\top\psi_v(L)))$ over
+the lesions of a scan, as at inference. The training lesions are the groups accepted by the frozen stage-1 classifier (out of
+fold, detection mode) whose truth is tumor, in the $838$ training scans and the three agent settings ($2{,}996$ groups); the
+geometry is built by the same code as at inference. $\psi_v(L)$ is computed for the lesion's true host: the organ with the most
+expert-labelled contact with the expert tumor's $3$\,mm ring where organ labels exist, otherwise the site's organ, mapped to
+the anatomy layer's alternative of that organ with the highest $P(h\mid L)$ (or no host when the anatomy layer has none); the
+site enters only this training truth. Per window, up to $2{,}000$ tumor and $6{,}000$ other voxels within $60$\,mm of a member
+or in the true host's territory are sampled with inverse-frequency weights; sites, scans within a site and the settings of a
+scan are weighted equally. For a held-out site the scores are calibrated without that site.
 
-\paragraph{Coupling.} $(a_\omega,b_\omega)$ are moment estimates, sites weighted equally, of the frequency of label changes
-between neighbouring voxels of expert tumor masks. The Potts term is used unnormalised; the lower bound for the Bayes factor is
+\paragraph{Coupling.} Per scan and setting, a common coupling weight is estimated by pseudo-likelihood on the expert tumor
+mask with the fitted prior as the unary term; $(a_\omega,b_\omega)$ are moment estimates over scans, sites weighted equally
+($a_\omega=0.32$, $b_\omega=0.073$; median weight $2.67$). The Potts term is used unnormalised; the lower bound for the Bayes factor is
 that of the model without coupling.
 
 \paragraph{Appearance.} Every class gets a weak Normal--Wishart prior from its own voxels in the scan (strength $\beta_0=1$
-voxel, $\nu_0=D+2$): tumor components from voxels weighted by $q_v$; an organ class from its territory weighted by $1-q_v$;
+voxel, $\nu_0=D+2$): tumor components from the members; an organ class from its territory weighted by $1-q_v$;
 three generic classes from all voxels weighted by $1-q_v$. The background mixing weights $\lambda_{v,c}$ are learned per scan
 and per voxel type (the classes whose territories contain $v$; Dirichlet$(1)$); host uncertainty enters through the spatial
-prior. Tumor and background are therefore told apart by the spatial prior, the territories, the initialisation from $q_v$ and
-the coupling, not by an appearance prior transferred across scans. The tail weights $\nu_j$ are the only appearance quantities
+prior. Tumor and background are therefore told apart by the spatial prior, the territories, the initialisation from the
+members and the coupling, not by an appearance prior transferred across scans. The tail weights $\nu_j$ are the only appearance quantities
 with a prior from expert data (Eq.~\eqref{eq:nu_prior}); they describe heterogeneity, not location or contrast. Each $\nu_j$ is
 updated once per iteration from $\mathbb{E}[u_v]$ at the previous value (Eq.~\eqref{eq:nu_update}), and convergence requires its
 relative change to fall below $1\%$. A step on the Student-$t$ marginal converged in fewer iterations but moved $\nu$ to its
@@ -2046,30 +2217,28 @@ content, calcification or haemorrhage), and $\alpha_0=\tfrac14$; both are disclo
 during inference; a name is attached afterwards from their appearance relative to the host's normal tissue and is reported as
 a description, never used in a decision.
 
-\paragraph{Outputs.} Trimmed voxels $\hat\xi_L\setminus\hat Z_L$ and recalled voxels $\hat Z_L\setminus\hat\xi_L$ are reported
+\paragraph{Outputs.} Trimmed voxels $\xi_L\setminus\hat Z_L$ and recalled voxels $\hat Z_L\setminus\xi_L$ are reported
 with the host territories they lie in. Lesions of a cluster whose refined tumors meet are reported as merged. New candidates
-(components of $\{p_v\ge\tfrac12\}$ meeting no anchor) are reported with their distance to the nearest anchor; they can be
+(components of $\{p_v\ge\tfrac12\}$ meeting no member) are reported with their distance to the nearest member; they can be
 benign findings, and no rule is applied to them before review. Recall comes from the image and the spatial prior only; the
 agents' discarded proposals are never re-admitted.
 
-\paragraph{Bayes factor.} $N_L=(\bigcup_{a\in L}a)\oplus r$ within the region, so that abnormal tissue elsewhere in a large
+\paragraph{Bayes factor.} $N_L=\xi_L\oplus r$ within the region, so that abnormal tissue elsewhere in a large
 host does not count for the lesion, and it must contain normal tissue around the claim. Both models are refitted on $N_L$
 with the same within-scan priors and \emph{matched flexibility}: the background-only model gets $K_{\max}$ extra free
 background classes, and the tumor model adds $K_{\max}$ tumor classes placed by the spatial prior. Without the extra classes,
 the model with more components always won. A ratio of lower bounds approximates the Bayes factor; it treats voxels as
 independent, so only its sign is used, and it is also reported per voxel. The threshold $1$ is where both models are equally
-supported. The stage-1 existence evidence is also recomputed on $\hat Z_L$ under each credible host, with the same tables and
-$\alpha$, and reported next to the stage-1 outcome; it does not change decisions.
+supported.
 
-\paragraph{Estimation and validation.} Estimated on expert data: $\eta$, $r$, $(a_\omega,b_\omega)$ and the tail-weight
-priors per cell (Table~\ref{tab:nu_prior}).
-Design values: $K_{\max}$, $\alpha_0$, the basis knots, the $L_2$ penalty and the run settings (at most $300$ iterations).
-Validation holds out one tumor site at a time (the two lung collections together) and refits on the others. It reports, per
-site and organ class, voxel precision and recall, Dice, the over- and under-segmented fractions and the calibration of
-$p_v$, against the chosen extent, $q^L_v$ thresholded at $\tfrac12$, the anchor alone and the union of outlines; recall beyond
-the union of candidate extents by distance band; and the Bayes-factor flag rates for true anchors, false anchors in tumor
-scans and anchors in tumor-free scans. All summaries weight sites equally. Stage~2 replaces the stage-1 extent only where it
-improves the held-out Dice.
+\paragraph{Estimation and validation.} Estimated on R2Seg: $\beta$ (expert organ testbed), the calibration curves, $\eta$, $r$
+and $(a_\omega,b_\omega)$ (true accepted groups, expert tumor labels), and the tail-weight priors per cell
+(Table~\ref{tab:nu_prior}; expert tumors and normal tissue, unchanged). Design values: $K_{\max}$, $\alpha_0$, the basis knots,
+the $L_2$ penalties, the $60$\,mm and $3$\,mm host radii and the run settings (at most $300$ iterations). Validation holds out
+one tumor site at a time (the two lung collections together): the spatial prior, $r$ and $(a_\omega,b_\omega)$ are refitted
+without the site, its scores are calibrated without it, and $\beta$ is the fit without its collection. The comparison of
+$\hat Z_L$ with the outline and its decision rule were fixed before the run (Section~\ref{sec:s2_results}). All summaries
+weight sites equally.
 
 \paragraph{Evaluation of components.} Without substructure annotations, components are compared with radiological reads.
 The TCGA-KIRC radiogenomic table (radiologists' reads distributed with the cohort; source citation to be added) records, per
@@ -2077,6 +2246,32 @@ patient, solid composition, necrosis, calcification, margin and growth pattern; 
 baseline series in our cohort ($74$ CT, $21$ MR). The presence and volume fraction of each inferred component are compared
 with these reads. Lesions are matched to reads by side and tumor count; patients whose tumors cannot be matched are left out
 and counted. The reads are used for evaluation only, and no clinical or demographic variable of the table is used.
+
+
+\paragraph{Earlier interface (superseded).} Before the stage-1 classifier of Section~\ref{sec:conditional_reasoning}, stage~2
+read the lesions of the earlier stage~1 (Appendix~\ref{sec:s1_old}): anchors where two agents agreed, candidate
+extents of each anchor with their prior $w^0_a$, the chosen extent $\hat\xi_L$ and a host posterior that could include
+knowledge-base regions and cancer-type composites. Its extent marginal and spatial prior were as follows.
+
+\emph{Extent marginal.} Every candidate extent contains its anchor, so $q^a_v=1$ on $a$. The lesion marginal $q^L_v$
+(Eq.~\eqref{eq:qv}) combines the anchors of $L$ as if their extents were independent. The chosen extent
+$\hat\xi_L=\bigcup_{a\in L}\hat\xi_a$, $\hat\xi_a=\arg\max_\xi w^0_a(\xi)$, is defined for every accepted or uncertain
+lesion and is the reference against which trimming and recall are reported.
+
+\emph{Spatial prior.} The basis $\psi_v(h)$ (26 terms) contains $q^L_v$, $(q^L_v)^2$ and hinges at $0.25,0.5,0.75$; the
+signed distance to $\hat\xi_L$ (clipped to $[-30,60]$\,mm) with hinges at $-10,-5,0,5,10,20,40$\,mm; whether $v$ lies in the
+territory of $h$, in another segmented organ or in neither, and whether $h$ is a knowledge-base region; the depth below the
+surface of that organ (hinges at $5$ and $15$\,mm); and interactions of territory with the outward distance. The knots are
+design values. The weights $\eta$ are fitted by $L_2$-penalised ($10^{-4}$) maximum likelihood of the noisy-OR prior
+$\pi_v=1-\prod_L(1-\sigma(\eta^\top\psi_v(L)))$ over a scan's lesions, as at inference, with $\psi_v(L)$ computed for the
+lesion's true host (the site's organ; a knowledge-base region when TotalSegmentator does not segment it). The training data are R2Seg expert
+tumors with TotalSegmentator anatomy (the anatomy available at inference; expert organ labels are used only for validation),
+up to $100$ random usable cases per collection. Every expert tumor of at least $0.5$\,ml is a simulated lesion with its own
+anchors (partial cores) and its own agent claims, so a tumor beyond one lesion's outlines may be another lesion's. The claims
+of an anchor are a uniformly random subset of outline types that over-segment (dilated by $4$\,mm, grown into the host,
+organ-sized, leaking into a neighbour, with a false lobe) or under-segment (the deepest $80\%$, a compact $30$--$70\%$
+sub-region, a truncated stack, the anchor grown by $4$\,mm), so no rate of agent error is set. Every tumor site has equal
+weight, shared equally by its cases, so that frequent cancer types do not dominate the prior.
 
 
 \section{Constants}

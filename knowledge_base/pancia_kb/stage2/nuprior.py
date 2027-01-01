@@ -29,10 +29,21 @@ def tissue_class_of():
     return out, ents.get('version')
 
 
-def load_components(O, min_n):
+def scan_of(file):
+    """case id of a tail-study label file name ('Center2_13_seg.nii.gz' -> 'Center2_13')"""
+    b = os.path.basename(str(file))
+    for suf in ('.nii.gz', '.nii'):
+        if b.endswith(suf): b = b[:-len(suf)]
+    return b[:-4] if b.endswith('_seg') else b
+
+
+def load_components(O, min_n, exclude_scans=None):
+    """exclude_scans: set of (ds, case) left out BEFORE the weights are formed (6 Dec: v3 scans for the stage-2 test on v3)"""
     c = pd.read_csv(os.path.join(O, 'components.csv'))
     c = c[c.kind.isin(['tumour_scan', 'tumour_only_scan']) & (c.feature == 'joint') & c.region.isin(['tumour', 'ring'])
           & (c.n_fit >= min_n) & (c.rho >= 0.05) & (c.n >= 100)].copy()
+    if exclude_scans:
+        c = c[[(d, scan_of(f_)) not in exclude_scans for d, f_ in zip(c.ds, c.file)]].copy()
     c['x'] = np.log(1.0 / np.clip(c.nu, *NU_RANGE))
     c['site'] = c.ds.map(EX.SITE_OF)
     c['modality'] = np.where(c['mod'].astype(str).str.upper().str.startswith('CT'), 'CT', 'MR')
@@ -111,15 +122,16 @@ def prior_tables(c):
     return out
 
 
-def fit_prior(O=None, min_n=100, exclude=()):
-    """the prior from the tail study (O: tail_study folder), leaving out collections `exclude` (validation folds). None without
-    components.csv."""
+def fit_prior(O=None, min_n=100, exclude=(), exclude_scans=None):
+    """the prior from the tail study (O: tail_study folder), leaving out collections `exclude` (validation folds) and the scans
+    `exclude_scans` ((ds, case) pairs; 6 Dec: the v3 scans). None without components.csv."""
     O = O or paths.out_dir('tail_study')
     if not os.path.exists(os.path.join(O, 'components.csv')):
         return None
-    c, ver = load_components(O, min_n)
+    c, ver = load_components(O, min_n, exclude_scans)
     c = c[~c.ds.isin(list(exclude))]
-    return dict(version='nu_prior_v1', kb_version=ver, min_n=min_n, excluded=list(exclude), variable='x = log(1/nu), nu in [2, 100]',
+    return dict(version='nu_prior_v1', kb_version=ver, min_n=min_n, excluded=list(exclude), excluded_scans=len(exclude_scans or ()),
+                variable='x = log(1/nu), nu in [2, 100]',
                 key='modality (CT | MR) x host tissue_class (parenchymal | hollow | aerated); other -> fallback',
                 **prior_tables(c))
 

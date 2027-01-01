@@ -17,7 +17,7 @@ the normal fallback. Without it, one fixed nu (fit['nu']) for every class."""
 import time
 import numpy as np
 from scipy import ndimage
-from . import features as F, prior as PR, vb, nuprior as NP
+from . import features as F, prior as PR, vb, nuprior as NP, thick as TH
 
 N_GENERIC = 3            # generic background classes (fat / muscle / other); design value, disclosed
 STRUCT26 = np.ones((3, 3, 3), bool)
@@ -68,6 +68,7 @@ def lesion_unagreed(L, n=N_TUMOUR_AGENTS):
 
 
 TUMOUR_FROM = ['q']          # set per solve from fit['tumour_from'] ('q' or 'anchor'); see _solve_window
+FIELD = [None]               # 6 Dec: set per solve; fit['spatial'] == 'field' -> fit['field'] (hyperparameters of field.FieldModel), else None (Potts)
 
 
 def box_union(sls, shape):
@@ -106,6 +107,7 @@ def solve_cluster(img, lesions, organs, fit, sp, mod, thick, ax, body_obj, shape
     t0 = time.time()
     r = float(fit['r_mm']); SP = PR.SpatialPrior(fit['eta']); PRI = (float(fit['nw_beta0']), float(fit['nw_nu0']))
     TUMOUR_FROM[0] = fit.get('tumour_from', 'q')
+    FIELD[0] = dict(fit['field']) if fit.get('spatial') == 'field' else None
     K = int(fit['K_max']); alpha0 = float(fit['alpha0']); nu = float(fit['nu']); a_w, b_w = float(fit['a_w']), float(fit['b_w'])
     CP = NP.ClassPriors(fit['nu_prior'], mod) if fit.get('nu_prior') else None
     regs = [lesion_region(L, organs, body_obj, r, shape, sp) for L in lesions]
@@ -162,10 +164,11 @@ def cluster_nu_prior(CP, lesions, organs_in, K):
     return [CP.tumour(ph)] * K + [CP.organ(k) for k in organs_in] + [CP.generic()] * N_GENERIC
 
 
-def _solve_window(img, lesions, organs, SP, PRI, sp, mod, thick, ax, body_obj, Wp, ROI, K, alpha0, nu, a_w, b_w, r, max_iter, CP=None):
+def window_prior(lesions, organs, SP, sp, ax, Wp, ROI):
+    """spatial prior of a cluster on window Wp (7 Dec: factored out of _solve_window unchanged, so that the learned-delta-prior cache
+    uses exactly the inference prior). Per lesion piL (stored as L['_pi_w']) and the cluster combinations pi_c = 1 - prod(1 - piL),
+    q_c = 1 - prod(1 - q_L) on ROI; organ territories theta_w; anchors per lesion; signed distances sd per lesion."""
     shape_w = ROI.shape
-    Xn = img(Wp)
-    Y4 = F.image_features(Xn, sp, thick, ax)
     theta_w = {k: win(o['theta'], Wp) for k, o in organs.items()}
     theta_w = {k: v for k, v in theta_w.items() if v.any()}
     kb = {k: bool(organs[k]['kb']) for k in theta_w}
@@ -173,21 +176,31 @@ def _solve_window(img, lesions, organs, SP, PRI, sp, mod, thick, ax, body_obj, W
     seg = [k for k in nonkb if organs[k].get('bg', True)]           # tissue classes (composite host territories excluded)
     depth = {k: F.inner_depth(theta_w[k], sp) for k in nonkb}
     # spatial prior per lesion, cluster combination
-    pi_c = np.zeros(shape_w, np.float64); q_c = np.zeros(shape_w, np.float64); anchors_w = []
+    pi_c = np.zeros(shape_w, np.float64); q_c = np.zeros(shape_w, np.float64); anchors_w = []; sds = []
     one_minus_pi = np.ones(int(ROI.sum())); one_minus_q = np.ones(int(ROI.sum()))
     for L in lesions:
         q = win(L['q'], Wp, np.float32)
         xi = win(L['xi'], Wp)
         sd = F.signed_distance(xi, sp) if xi.any() else np.full(shape_w, 60.0, np.float32)
         dtp = F.through_plane_distance(xi, sp, ax) if SP.tp else None
-        piL = PR.lesion_prior(SP, q, sd, L['PhL'], theta_w, kb, seg, depth, ROI, dtp=dtp, unagreed=lesion_unagreed(L))
+        thin = TH.thin_map(xi, sp) if getattr(SP, 'g2', False) else None      # relative thickness of the outline (basis g2, 20 Dec)
+        piL = PR.lesion_prior(SP, q, sd, L['PhL'], theta_w, kb, seg, depth, ROI, dtp=dtp, unagreed=lesion_unagreed(L), thin=thin)
         one_minus_pi *= (1.0 - piL[ROI]); one_minus_q *= (1.0 - q[ROI])
         A = np.zeros(shape_w, bool)
         for a in L['anchors']:
             A |= win(a, Wp)
-        anchors_w.append(A)
+        anchors_w.append(A); sds.append(sd)
         L['_pi_w'] = piL
     pi_c[ROI] = 1.0 - one_minus_pi; q_c[ROI] = 1.0 - one_minus_q
+    return dict(theta_w=theta_w, kb=kb, seg=seg, depth=depth, pi_c=pi_c, q_c=q_c, anchors_w=anchors_w, sd=sds)
+
+
+def _solve_window(img, lesions, organs, SP, PRI, sp, mod, thick, ax, body_obj, Wp, ROI, K, alpha0, nu, a_w, b_w, r, max_iter, CP=None):
+    shape_w = ROI.shape
+    Xn = img(Wp)
+    Y4 = F.image_features(Xn, sp, thick, ax)
+    wp = window_prior(lesions, organs, SP, sp, ax, Wp, ROI)
+    theta_w, kb, seg, depth, pi_c, q_c, anchors_w = wp['theta_w'], wp['kb'], wp['seg'], wp['depth'], wp['pi_c'], wp['q_c'], wp['anchors_w']
     organs_in = [k for k in seg if (theta_w[k] & ROI).sum() >= 20]
     types, allowed = _types(organs_in, ROI, theta_w)
     Y = Y4[:, ROI].T
@@ -203,9 +216,17 @@ def _solve_window(img, lesions, organs, SP, PRI, sp, mod, thick, ax, body_obj, W
         q_app = q_c[ROI]; q_init = q_c[ROI]
     tp, bps = _priors(Y, q_app, allowed, types, PRI)
     edges = vb.build_edges(ROI, sp)
-    m = vb.Model(Y, pi_c[ROI], types, allowed, tp, bps, K=K, alpha0=alpha0, nu=nu, a_w=a_w, b_w=b_w, edges=edges,
-                 nu_prior=cluster_nu_prior(CP, lesions, organs_in, K))
-    m.init(q_init).run(max_iter=max_iter, parity=vb.parity(ROI))
+    if FIELD[0] is not None:
+        # label-field model (6 Dec, claude/stage2_field_model_plan_2026-12-06.md): g = logit pi + delta, h, no Potts term
+        from . import field as FM
+        pic = np.clip(pi_c[ROI], 1e-6, 1 - 1e-6)
+        m = FM.FieldModel(Y, np.log(pic) - np.log1p(-pic), types, allowed, tp, bps, edges, K=K, alpha0=alpha0, nu=nu,
+                          nu_prior=cluster_nu_prior(CP, lesions, organs_in, K), **FIELD[0])
+        _t0 = time.time(); m.init(q_init).run(max_iter=max_iter); m.sec_solve = round(time.time() - _t0, 1)
+    else:
+        m = vb.Model(Y, pi_c[ROI], types, allowed, tp, bps, K=K, alpha0=alpha0, nu=nu, a_w=a_w, b_w=b_w, edges=edges,
+                     nu_prior=cluster_nu_prior(CP, lesions, organs_in, K))
+        m.init(q_init).run(max_iter=max_iter, parity=vb.parity(ROI))
     p = np.zeros(shape_w, np.float32); p[ROI] = m.p()
     Rt, _ = m.components()
     comp = np.zeros(shape_w, np.uint8); comp[ROI] = (np.argmax(Rt, 1) + 1).astype(np.uint8)
@@ -280,7 +301,7 @@ def _solve_window(img, lesions, organs, SP, PRI, sp, mod, thick, ax, body_obj, W
                          organs=[k for k in theta_w if (cj & theta_w[k]).any()]))
     cs = m.comp_summary()
     return dict(lesions=out, new_candidates=newc, W=Wp, ROI=ROI, p=p, comp=comp, atyp=atyp, Z=Z, ZL=ZLs, anchors=anchors_w, lab=lab,
-                model=dict(iters=m.iters, converged=m.converged, k_eff=cs['k_eff'], rho=cs['rho'], comp_means=cs['means'],
+                model=dict(iters=m.iters, converged=m.converged, phase_iters=getattr(m, 'phase_iters', None), sec_solve=getattr(m, 'sec_solve', None), n_vox_h=len(getattr(m, 'hidx', [])) or None, k_eff=cs['k_eff'], rho=cs['rho'], comp_means=cs['means'],
                            nu_tumour=cs['nu'], nu_background=[round(float(v), 2) for v in m.nu_k[K:]],
                            nu_prior=CP is not None,
                            n_vox=int(ROI.sum()), organs=organs_in, mean_Ew=float(np.mean(m.Ew)) if getattr(m, 'Ew', None) is not None else None),

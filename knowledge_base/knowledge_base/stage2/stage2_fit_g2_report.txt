@@ -1,0 +1,60 @@
+stage-2 fit, interface g2, 2026-12-21; held-out site None; settings ['BP', 'VT', 'BP+VT']; q curve ID
+files (scan x setting) per site {'breast': 289, 'pancreas': 287, 'colon': 285, 'lung': 262, 'liver': 253, 'kidney': 250, 'urinary_bladder': 249, 'cervix': 178, 'prostate': 144}; voxel rows 2193862; fit {'success': True, 'nll': 0.04540325127609079, 'iters': 75}
+hosts: {'lesions': 2996, 'unknown': 0, 'notes': {'': 2996}, 'true_host_in_S': 0.9836448598130841}
+r = 20.9 mm; omega n=2197 median 2.7095758339322735 -> Gamma(a_w=0.3253695404923593, b_w=0.07499116119669619); nu = 8.61 (copied from stage2_fit_g_nov3.json)
+eta:
+             1 -1.3891
+             q +0.8022
+            q2 +0.7149
+        q>0.25 +1.0725
+         q>0.5 +1.2694
+        q>0.75 +1.7846
+            sd -0.0765
+        sd>-10 -0.0734
+         sd>-5 -0.0636
+          sd>0 -0.0534
+          sd>5 +0.0052
+         sd>10 +0.0476
+         sd>20 +0.0655
+         sd>40 +0.0585
+          in_h +0.7716
+          in_o +0.4924
+         dep_h -0.0164
+       dep_h>5 +0.0038
+      dep_h>15 +0.0200
+         dep_o -0.0476
+       dep_o>5 +0.0724
+      dep_o>15 +0.0415
+    in_h*sdpos +0.0108
+    in_o*sdpos -0.0682
+           dtp -0.0258
+         dtp>5 +0.0269
+        dtp>10 +0.0401
+        dtp>20 +0.0327
+          thin -3.1124
+in-sample calibration (mean p -> frequency):
+  0.0-0.1: 0.005 -> 0.005 (weight 0.947)
+  0.1-0.2: 0.119 -> 0.228 (weight 0.00863)
+  0.2-0.3: 0.259 -> 0.299 (weight 0.00115)
+  0.3-0.4: 0.352 -> 0.374 (weight 0.00186)
+  0.4-0.5: 0.452 -> 0.450 (weight 0.00224)
+  0.5-0.6: 0.552 -> 0.563 (weight 0.0026)
+  0.6-0.7: 0.652 -> 0.625 (weight 0.00354)
+  0.7-0.8: 0.753 -> 0.716 (weight 0.00552)
+  0.8-0.9: 0.855 -> 0.845 (weight 0.0106)
+  0.9-1.0: 0.946 -> 0.962 (weight 0.0171)
+  prior inside a member (q=1, in host, 5 mm deep): 0.9344
+  prior inside a weaker member (q=0.5, in host): 0.4193
+  prior outline rim (q=1, sd=-1, in host): 0.8696
+  prior 5 mm outside in plane, in host: 0.0460
+  prior 5 mm outside through plane, in host: 0.0407
+  prior 10 mm outside through plane, in host: 0.0120
+  prior 5 mm outside, other organ: 0.0206
+  prior 5 mm outside, no organ: 0.0224
+  prior 20 mm outside in plane, in host: 0.0017
+  prior 20 mm outside, host unknown, no organ: 0.0007
+  prior inside the outline (q=1, sd=-1.5, in host) at thin = 0.0: 0.8778
+  prior inside the outline (q=1, sd=-1.5, in host) at thin = 0.25: 0.7673
+  prior inside the outline (q=1, sd=-1.5, in host) at thin = 0.5: 0.6024
+  prior inside the outline (q=1, sd=-1.5, in host) at thin = 0.75: 0.4103
+  prior inside the outline (q=1, sd=-1.5, in host) at thin = 0.9: 0.3037

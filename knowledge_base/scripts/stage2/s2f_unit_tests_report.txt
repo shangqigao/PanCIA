@@ -1,0 +1,14 @@
+T1 lap matches sparse matrix: True | CG vs direct: max rel err 1.9e-10 (62 it)
+   at the run tolerance 1e-4: 1.2e-04 (26 it)
+   block CG (K=3) vs direct: 1.7e-10
+   LapOp (cached pattern) equals matrix: True True True
+   sq_diff ok: True
+T3 F monotone (nu fixed): min dF = 7.225e-02 (F ~ -155369.5); decreases > 1e-6|F|: 0 of 40; iters 119 (phases [85, 34]), converged True, 5s
+T4 tumour Dice p>=.5 vs truth: 0.866 (prior pi>=.5: 0.819); mean p rim 0.959 core 0.956, ring outside (10-13mm) 0.210 (pi there 0.453)
+   rho [0.442 0.154 0.403], component means [ 1.8  -1.28  0.92]; component field: share of "core" comp in core 0.19, in rim 0.15; "rim" comp in rim 0.47
+   delta range [-0.27, 0.05], mean w^g 8.11, h range [-0.82, 1.59]
+T3b truncated CG (5 it, tol 1e-3): min dF 7.202e-02, iters 118, converged True; max|p - p(exact CG)| 0.010
+T2 sigma_g=1e-3: max|delta| = 8.45e-07; P(t=1) prior equals pi: True; Dice p>=.5 0.852
+   sigma_h=1e-3: max|h| = 8.32e-07 (component prior = rho everywhere)
+T5 h    : mean log p(y_v) of hidden voxels -1.3257 (finite True); in tumour -1.4320; F monotone min dF 7.25e-02; iters 103
+T5 no h : mean log p(y_v) of hidden voxels -1.3307 (finite True); in tumour -1.4450; F monotone min dF 7.25e-02; iters 75

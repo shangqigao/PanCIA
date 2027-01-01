@@ -91,6 +91,35 @@ def _union_patch(objs, shape):
     return RN.Patch(sl, out)
 
 
+def group_lesion(gid, gr, lb, obs, shape, sp, organs, curve, beta, vml, case=None):
+    """one accepted group -> the stage-2 lesion dict (shared by Stage1G.series and the S6 fit builder s2g_build.py, so that the fit
+    sees exactly the inference geometry). gr: the group's cands rows (cid, p); lb, obs: 26-connected labels of the setting's raw mask
+    and their boxes. Returns (lesion or None, checks, host_set result)."""
+    mem, checks = [], []
+    for cid in gr.cid.astype(int):
+        ob = obs[cid - 1] if 0 < cid <= len(obs) else None
+        if ob is None: checks.append(dict(case=case, group=gid, cid=cid, note='cid not found')); continue
+        m = lb[ob] == cid; mem.append(RN.Patch(ob, m))
+        checks.append(dict(case=case, group=gid, cid=cid, ml=round(float(m.sum()) * vml, 4)))
+    if not mem: return None, checks, None
+    pc = apply_curve(curve, gr.p.to_numpy()); qn = pc / max(float(pc.max()), 1e-12)
+    xi = _union_patch(mem, shape); qv = np.zeros(xi.crop.shape, np.float32)
+    for m, v in zip(mem, qn): qv = np.maximum(qv, RN.win(m, xi.sl).astype(np.float32) * float(v))
+    h = HG.host_set(xi, organs, sp, shape, beta)
+    mapk = h['map']
+    # option 4 (user 5 Dec): a composite widens the credible set and the region R_L (S keeps it), but the spatial prior and
+    # the nu prior (PhL) use its better-scoring single organ only, so the prior does not grow into the neighbour
+    prior = {}
+    for k, w in h['PS'].items():
+        kk = max(h['comp'][k], key=lambda x: HG.score(h['phi'][x], beta)) if k in h['comp'] else k
+        prior[kk] = prior.get(kk, 0.0) + w
+    L = dict(key=f'g{gid}', group=gid, members=[int(x) for x in gr.cid], anchors=mem, q=RN.Patch(xi.sl, qv), xi=xi,
+             PhL=prior, S=list(h['S']), S_names=list(h['S']), S_P=dict(h['PS']), h_map=mapk or 'unknown', host_P=h['P'],
+             tum_cls=NP.tissue_of(mapk.split('+')[0]) if mapk else None, p_raw=[float(x) for x in gr.p],
+             p_cal=[float(x) for x in pc], q_member=[float(x) for x in qn])
+    return L, checks, h
+
+
 class Stage1G:
     def __init__(self, kb, cands, groups, curve, beta, setting, mode='det'):
         assert setting in SETTINGS and mode in ('det', 'scr')
@@ -111,30 +140,12 @@ class Stage1G:
         rows = self.c[(self.c.ds == ds) & (self.c.case == str(case))]
         lesions, checks, comps = [], [], {}
         for gid, gr in rows.groupby('group'):
-            mem = []
-            for cid in gr.cid.astype(int):
-                ob = obs[cid - 1] if 0 < cid <= len(obs) else None
-                if ob is None: checks.append(dict(case=case, group=gid, cid=cid, note='cid not found')); continue
-                m = lb[ob] == cid; mem.append(RN.Patch(ob, m))
-                checks.append(dict(case=case, group=gid, cid=cid, ml=round(float(m.sum()) * vml, 4)))
-            if not mem: continue
-            pc = apply_curve(self.curve, gr.p.to_numpy()); qn = pc / max(float(pc.max()), 1e-12)
-            xi = _union_patch(mem, shape); qv = np.zeros(xi.crop.shape, np.float32)
-            for m, v in zip(mem, qn): qv = np.maximum(qv, RN.win(m, xi.sl).astype(np.float32) * float(v))
-            h = HG.host_set(xi, organs, sp, shape, self.beta)
+            L, ch, h = group_lesion(gid, gr, lb, obs, shape, sp, organs, self.curve, self.beta, vml, case)
+            checks += ch
+            if L is None: continue
             for ck, (a, b) in h['comp'].items():
                 if ck in h['S'] and ck not in comps: comps[ck] = (a, b)
-            mapk = h['map']
-            # option 4 (user 5 Dec): a composite widens the credible set and the region R_L (S keeps it), but the spatial prior and
-            # the nu prior (PhL) use its better-scoring single organ only, so the prior does not grow into the neighbour
-            prior = {}
-            for k, w in h['PS'].items():
-                kk = max(h['comp'][k], key=lambda x: HG.score(h['phi'][x], self.beta)) if k in h['comp'] else k
-                prior[kk] = prior.get(kk, 0.0) + w
-            lesions.append(dict(key=f'g{gid}', group=gid, members=[int(x) for x in gr.cid], anchors=mem, q=RN.Patch(xi.sl, qv), xi=xi,
-                                PhL=prior, S=list(h['S']), S_names=list(h['S']), S_P=dict(h['PS']), h_map=mapk or 'unknown', host_P=h['P'],
-                                tum_cls=NP.tissue_of(mapk.split('+')[0]) if mapk else None, p_raw=[float(x) for x in gr.p],
-                                p_cal=[float(x) for x in pc], q_member=[float(x) for x in qn]))
+            lesions.append(L)
         orgs = {k: dict(theta=o['theta'], kb=False, bg=True, name=k, mu=o['mu'], cls=NP.tissue_of(k)) for k, o in organs.items()}
         for ck, (a, b) in comps.items():                               # composite hosts: union territory, not a tissue class
             orgs[ck] = dict(theta=_union_patch([organs[a]['theta'], organs[b]['theta']], shape), kb=False, bg=False, name=ck,
