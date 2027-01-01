@@ -106,7 +106,11 @@ def report(route, log, tag=''):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--route', default='ID'); ap.add_argument('--setting', default='BP+VT'); ap.add_argument('--part', type=int, default=0); ap.add_argument('--parts', type=int, default=1)
-    ap.add_argument('--field', type=int, default=0); ap.add_argument('--max-n', type=int, default=400000); ap.add_argument('--budget', type=float, default=1e9); ap.add_argument('--only', default=None); ap.add_argument('--report', action='store_true'); ap.add_argument('--scans', default='scoring', choices=('scoring', 'training')); ap.add_argument('--per-site', type=int, default=0, help='training scans per site (seeded); 0 = all'); a = ap.parse_args(); tag = '' if a.scans == 'scoring' else f'_training_{a.setting}'
+    ap.add_argument('--field', type=int, default=0); ap.add_argument('--max-n', type=int, default=400000); ap.add_argument('--budget', type=float, default=1e9); ap.add_argument('--only', default=None); ap.add_argument('--report', action='store_true'); ap.add_argument('--scans', default='scoring', choices=('scoring', 'training')); ap.add_argument('--per-site', type=int, default=0, help='training scans per site (seeded); 0 = all'); ap.add_argument('--source', default='training', help='training (default), trainchk, v3: pancia_kb/stage2/sources.py'); ap.add_argument('--fit', default='fold', choices=('fold', 'final')); a = ap.parse_args()
+    ext = a.source not in ('training', 'trainchk'); tag = f'_{a.source}_{a.setting}' if a.source != 'training' else ('' if a.scans == 'scoring' else f'_training_{a.setting}')
+    if ext:          # held-back scans: expert labels are read here, so this runs only inside the pre-registered read
+        assert a.fit == 'final', 'scans outside the training set are scored with the final models: --fit final'
+        assert a.report or os.environ.get('PANCIA_V3_READ') == '1', 'the expert labels of held-back scans are read once, by run_s2_v3_read.sh'
     from pancia_kb.stage2 import paths
     O = paths.out_dir('credibility')
     if a.report:
@@ -114,8 +118,9 @@ def main():
         return
     import pandas as pd
     from pancia_kb import KnowledgeBase
-    from pancia_kb.stage2 import bwin as BW, expert as EX, cred as CR
+    from pancia_kb.stage2 import bwin as BW, expert as EX, cred as CR, sources as SO, frozen as FZ
     import s2g_build as SB
+    fzman = FZ.verify()
     outp = os.path.join(O, f'eval_{a.route}{tag}.part{a.part}.jsonl'); logf = open(outp.replace('.jsonl', '.log'), 'a'); t00 = time.time()
     def log(s): print(s, flush=True); logf.write(s + '\n'); logf.flush()
     man = json.load(open(os.path.join(paths.out_dir('bfield'), f'v8fit_{a.route}.manifest.json'))); pool = [list(p) for p in man['picks']['eval']]
@@ -125,21 +130,23 @@ def main():
         tr = sorted(tr - {f'{p[0]}/{p[1]}' for p in pool}); by = {}
         for k in np.random.default_rng(0).permutation(len(tr)): by.setdefault(EX.SITE_OF[tr[k].split('/')[0]], []).append(tr[k].split('/', 1))
         pool = [p for s_ in sorted(by) for p in by[s_][:a.per_site or None]]
+    c, g = SO.tables(a.source, a.route)
+    if ext: pool = [list(p) for p in SO.scans(a.source, a.route, g)]
     picks = [p for i, p in enumerate(pool) if i % a.parts == a.part]
     if a.only: picks = [p for p in pool if f'{p[0]}/{p[1]}' == a.only]
     done = {json.loads(l)['scan'] for p_ in glob.glob(os.path.join(O, f'eval_{a.route}{tag}.part*.jsonl')) for l in open(p_)}; todo = [p for p in picks if f'{p[0]}/{p[1]}' not in done]
-    log(f'=== s2c_eval route {a.route} setting {a.setting} part {a.part}/{a.parts}: {len(todo)} of {len(picks)} {a.scans} scans to do; field samples {a.field}')
-    kb = KnowledgeBase.load(os.path.join(paths.kb_dir(), 'knowledge_base')); R_ = os.path.join(BW.LED(), BW.RUNS[a.route]); M = CR.Model()
-    c = pd.read_csv(os.path.join(R_, 'cands.csv'), low_memory=False); g = pd.read_csv(os.path.join(R_, 'groups.csv'), low_memory=False)
-    for x_ in (c, g): x_['case'] = x_.case.astype(str); x_['group'] = x_.group.astype(str)
-    d = CR.stage1_candidates(); d = d[d['mode'] == a.setting]; H = CR.host_rows(a.route) or CR.host_rows('ID'); rng = np.random.default_rng(7)
+    log('frozen version ' + (f"{fzman['version']} ({fzman['frozen']}), verified" if fzman else 'none: working copies of the fitted files'))
+    log(f'=== s2c_eval source {a.source} fit {a.fit} route {a.route} setting {a.setting} part {a.part}/{a.parts}: {len(todo)} of {len(picks)} {a.scans} scans to do; field samples {a.field}')
+    kb = KnowledgeBase.load(os.path.join(paths.kb_dir(), 'knowledge_base')); M = CR.Model()
+    d = SO.candidates(a.source, a.route); d = d[d['mode'] == a.setting]; H = SO.host_rows(a.source, a.route); rng = np.random.default_rng(7)
+    assert H, 'no host-relative geometry for this source and route: run s2q_hostgeo.py first'
     for ds, case in todo:
         key = f'{ds}/{case}'
         if time.time() - t00 > a.budget: log('budget reached'); break
         t0 = time.time(); site = EX.SITE_OF[ds]; rec = dict(scan=key, site=site, windows=[]); log(f'--- {site} {key}')
         try:
-            fit = json.load(open(os.path.join(paths.out_dir('validation_g2', 'folds'), f'fit_{site}.json'))); gg = g[(g.ds == ds) & (g.case == case) & (g.tumour_free.astype(str) != 'True')]
-            s1 = BW.load_stage1(kb, ds, case, a.setting, a.route, c[(c.ds == ds) & (c.case == case)], gg)
+            fit = json.load(open(paths.fold_fit(site) if a.fit == 'fold' else paths.param_path('stage2_fit_g2.json'))); gg = SO.groups_of(a.source, g, ds, case)
+            s1 = SO.load_stage1(a.source, kb, ds, case, a.setting, a.route, c[(c.ds == ds) & (c.case == case)], gg)
             if s1 is None: raise RuntimeError('no accepted group')
             E = SB.expert(ds, case, tuple(s1['shape'])); acc = gg[(gg['mode'] == a.setting) & (gg.dec_det == 'accepted')]; truth = {str(r_.group): str(r_.truth) for r_ in acc.itertuples()}
             pc = {str(L['group']): CR.rho_group(L['p_cal']) for L in s1['lesions']}; dd = d[(d.ds == ds) & (d.case == case)]
@@ -147,7 +154,7 @@ def main():
                 les = []
                 for gid in w['meta']['groups']:
                     m = dd[dd.group == str(gid)]
-                    X = pd.DataFrame([CR.group_features(m, H.get((key, a.setting, str(gid)), {})) if len(m) else {k: np.nan for k in CR.FEAT}])[CR.FEAT]; pr = M.params(X, a.route, site, scan=key)
+                    X = pd.DataFrame([CR.group_features(m, H.get((key, a.setting, str(gid)), {})) if len(m) else {k: np.nan for k in CR.FEAT}])[CR.FEAT]; pr = M.params(X, a.route, site if a.fit == 'fold' else None, scan=key if a.fit == 'fold' else None)
                     les.append(dict(rho=pc[str(gid)], g_in=(float(pr['g_in'][0][0]), pr['g_in'][1], pr['g_in'][2]), g_out=(float(pr['g_out'][0][0]), pr['g_out'][1], pr['g_out'][2])))
                 r = eval_window(w, les, a.field, rng, a.max_n, log)
                 if r is None: continue

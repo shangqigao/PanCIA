@@ -58,27 +58,29 @@ def lesion_row(L, organs, sp):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--route', default='ID'); ap.add_argument('--part', type=int, default=0); ap.add_argument('--parts', type=int, default=1)
-    ap.add_argument('--budget', type=float, default=1e9); ap.add_argument('--limit', type=int, default=0); a = ap.parse_args()
+    ap.add_argument('--budget', type=float, default=1e9); ap.add_argument('--limit', type=int, default=0); ap.add_argument('--source', default='training', help='training (default), v3, v3tf: pancia_kb/stage2/sources.py'); a = ap.parse_args()
     import pandas as pd
     from pancia_kb import KnowledgeBase
-    from pancia_kb.stage2 import bwin as BW, paths, interface_g as IG, host_g as HG, expert as EX
-    O = paths.out_dir('credibility'); outp = os.path.join(O, f'hostgeo_{a.route}.part{a.part}.jsonl'); t00 = time.time()
+    from pancia_kb.stage2 import bwin as BW, paths, interface_g as IG, host_g as HG, expert as EX, sources as SO
+    ext = a.source != 'training'; O = paths.out_dir('credibility'); outp = os.path.join(O, f'{SO.hostgeo_tag(a.source, a.route)}.part{a.part}.jsonl'); t00 = time.time()
     done = {json.loads(l)['scan'] for l in open(outp)} if os.path.exists(outp) else set(); train = set()
     for f in glob.glob(os.path.join(paths.out_dir('lprior', 'cache'), f'done_{a.route}*.txt')): train |= set(open(f).read().split())       # the training scans (as s2s_fit)
     R_ = os.path.join(BW.LED(), BW.RUNS[a.route]); c = pd.read_csv(os.path.join(R_, 'cands.csv'), low_memory=False); g = pd.read_csv(os.path.join(R_, 'groups.csv'), low_memory=False)
     for x_ in (c, g): x_['case'] = x_.case.astype(str); x_['group'] = x_.group.astype(str)
-    acc = g[(g.dec_det == 'accepted') & (g.tumour_free.astype(str) != 'True')]; scans = sorted({f'{d}/{k}' for d, k in zip(acc.ds, acc.case)} & train)
+    if ext:          # another set of scans: its own stage-1 tables, every scan with an accepted group
+        c, g = SO.tables(a.source, a.route); tfm = g.tumour_free.astype(str) == 'True'; acc = g[(g.dec_det == 'accepted') & (tfm if SO.tumour_free(a.source) else ~tfm)]; scans = sorted({f'{d}/{k}' for d, k in zip(acc.ds, acc.case)})
+    else: acc = g[(g.dec_det == 'accepted') & (g.tumour_free.astype(str) != 'True')]; scans = sorted({f'{d}/{k}' for d, k in zip(acc.ds, acc.case)} & train)
     scans = [s for i, s in enumerate(scans) if i % a.parts == a.part]; todo = [s for s in scans if s not in done]
     if a.limit: todo = todo[:a.limit]
-    print(f'=== s2q_hostgeo route {a.route} part {a.part}/{a.parts}: {len(todo)} of {len(scans)} scans to do', flush=True)
+    print(f'=== s2q_hostgeo source {a.source} route {a.route} part {a.part}/{a.parts}: {len(todo)} of {len(scans)} scans to do', flush=True)
     kb = KnowledgeBase.load(os.path.join(paths.kb_dir(), 'knowledge_base'))
     for key in todo:
         if time.time() - t00 > a.budget: print('budget reached'); break
         ds, case = key.split('/'); site = EX.SITE_OF[ds]; t0 = time.time(); rec = dict(scan=key, site=site, rows=[])
         try:
-            curve = IG.load_curve(a.route, site); beta = HG.load_beta(held_out=ds) if ds in BW.TESTBED else HG.load_beta(); gg = g[(g.ds == ds) & (g.case == case) & (g.tumour_free.astype(str) != 'True')]
+            curve = IG.load_curve(a.route, site); beta = HG.load_beta(held_out=ds) if ds in BW.TESTBED else HG.load_beta(); gg = SO.groups_of(a.source, g, ds, case)
             for setting in IG.SETTINGS:
-                S1 = IG.Stage1G(kb, c[(c.ds == ds) & (c.case == case)], gg, curve, beta, setting, 'det')
+                S1 = SO.stage1g(a.source, kb, ds, case, setting, a.route, c[(c.ds == ds) & (c.case == case)], gg) if ext else IG.Stage1G(kb, c[(c.ds == ds) & (c.case == case)], gg, curve, beta, setting, 'det')
                 if S1.c.empty: continue
                 s1 = S1.series(ds, case, load_image=False)
                 for L in s1['lesions'] or []:

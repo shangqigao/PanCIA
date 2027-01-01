@@ -31,15 +31,21 @@ def to_full(vals, w, shape):
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--route', default='ID'); ap.add_argument('--setting', default='BP+VT'); ap.add_argument('--scans', default='scoring', help='scoring, training, or a text file with one <dataset>/<case> per line')
     ap.add_argument('--fit', default='fold', choices=('fold', 'final'), help='geometric posterior and credibility model: fold = fitted without the scan (training scans); final = fitted on all training scans')
-    ap.add_argument('--samples', type=int, default=8); ap.add_argument('--part', type=int, default=0); ap.add_argument('--parts', type=int, default=1); ap.add_argument('--only', default=None); ap.add_argument('--budget', type=float, default=1e9); ap.add_argument('--out', default='v20', help='output folder under PanCIA_outputs/stage2'); ap.add_argument('--redo', action='store_true', help='run scans that already have a report again (their files are overwritten)'); a = ap.parse_args()
+    ap.add_argument('--source', default='training', help='training (default), v3, v3tf, trainchk: pancia_kb/stage2/sources.py'); ap.add_argument('--samples', type=int, default=8); ap.add_argument('--part', type=int, default=0); ap.add_argument('--parts', type=int, default=1); ap.add_argument('--only', default=None); ap.add_argument('--budget', type=float, default=1e9); ap.add_argument('--out', default='v20', help='output folder under PanCIA_outputs/stage2'); ap.add_argument('--redo', action='store_true', help='run scans that already have a report again (their files are overwritten)'); a = ap.parse_args()
     assert 0 <= a.samples <= 8, 'samples are stored as the bits of one byte'
     import pandas as pd, nibabel as nib
     from pancia_kb import KnowledgeBase
-    from pancia_kb.stage2 import paths, bwin as BW, expert as EX, cred as CR, infer as INF, frozen as FZ
+    from pancia_kb.stage2 import paths, bwin as BW, expert as EX, cred as CR, infer as INF, frozen as FZ, sources as SO
+    ext = a.source not in ('training', 'trainchk')
+    if ext:
+        assert a.fit == 'final', 'scans outside the training set are run with the final models: --fit final'
+        if a.out == 'v20': a.out = f'v20_{a.source}'
     fzman = FZ.verify()          # frozen version (PANCIA_S2_FROZEN): parameter files and core code must equal the manifest
     O = paths.out_dir(a.out, a.route, a.setting); logf = open(os.path.join(O, f'infer.part{a.part}.log'), 'a'); t00 = time.time()
     def log(s): print(s, flush=True); logf.write(s + '\n'); logf.flush()
-    if a.scans in ('scoring', 'training'):
+    c, g = SO.tables(a.source, a.route)
+    if ext: pool = [list(p) for p in SO.scans(a.source, a.route, g)]
+    elif a.scans in ('scoring', 'training'):
         man = json.load(open(os.path.join(paths.out_dir('bfield'), f'v8fit_{a.route}.manifest.json'))); pool = [list(p) for p in man['picks']['eval']]
         if a.scans == 'training':
             tr = set()
@@ -50,28 +56,27 @@ def main():
     if a.only: picks = [p for p in pool if f'{p[0]}/{p[1]}' == a.only]
     todo = [p for p in picks if a.redo or not os.path.exists(os.path.join(O, p[0], p[1] + '__report.json'))]
     log('frozen version ' + (f"{fzman['version']} ({fzman['frozen']}), verified" if fzman else 'none: working copies of the fitted files'))
-    log(f'=== s2_infer route {a.route} setting {a.setting} fit {a.fit} part {a.part}/{a.parts}: {len(todo)} of {len(picks)} scans to do; samples {a.samples}; field {CR.field_fit()}')
-    kb = KnowledgeBase.load(os.path.join(paths.kb_dir(), 'knowledge_base')); R_ = os.path.join(BW.LED(), BW.RUNS[a.route]); M = CR.Model()
-    c = pd.read_csv(os.path.join(R_, 'cands.csv'), low_memory=False); g = pd.read_csv(os.path.join(R_, 'groups.csv'), low_memory=False)
-    for x_ in (c, g): x_['case'] = x_.case.astype(str); x_['group'] = x_.group.astype(str)
-    d = CR.stage1_candidates(); d = d[d['mode'] == a.setting]; H = CR.host_rows(a.route) or CR.host_rows('ID')
+    log(f'=== s2_infer source {a.source} route {a.route} setting {a.setting} fit {a.fit} part {a.part}/{a.parts}: {len(todo)} of {len(picks)} scans to do; samples {a.samples}; field {CR.field_fit()}')
+    kb = KnowledgeBase.load(os.path.join(paths.kb_dir(), 'knowledge_base')); M = CR.Model()
+    d = SO.candidates(a.source, a.route); d = d[d['mode'] == a.setting]; H = SO.host_rows(a.source, a.route)
+    if ext and not H: log('no host-relative geometry for this source: run s2q_hostgeo.py --source ' + a.source + ' first'); return
     for ds, case in todo:
         key = f'{ds}/{case}'
         if time.time() - t00 > a.budget: log('budget reached'); break
         t0 = time.time(); site = EX.SITE_OF[ds]; rng = np.random.default_rng(zlib.crc32(f'{key}|{a.setting}|{a.route}'.encode())); os.makedirs(os.path.join(O, ds), exist_ok=True); base = os.path.join(O, ds, case)
-        rep = dict(scan=key, site=site, route=a.route, setting=a.setting, fit=a.fit, model='graph v20, 31 Dec 2026', frozen=(dict(version=fzman['version'], frozen=fzman['frozen']) if fzman else None), field=dict(zip(('sigma_zeta', 'ell_mm'), CR.field_fit())), kappa=CR.KT, windows=[])
+        rep = dict(scan=key, site=site, source=a.source, route=a.route, setting=a.setting, fit=a.fit, model='graph v20, 31 Dec 2026', frozen=(dict(version=fzman['version'], frozen=fzman['frozen']) if fzman else None), field=dict(zip(('sigma_zeta', 'ell_mm'), CR.field_fit())), kappa=CR.KT, windows=[])
         try:
-            fit = json.load(open(paths.fold_fit(site) if a.fit == 'fold' else paths.param_path('stage2_fit_g2.json'))); gg = g[(g.ds == ds) & (g.case == case) & (g.tumour_free.astype(str) != 'True')]
-            s1 = BW.load_stage1(kb, ds, case, a.setting, a.route, c[(c.ds == ds) & (c.case == case)], gg)
+            fit = json.load(open(paths.fold_fit(site) if a.fit == 'fold' else paths.param_path('stage2_fit_g2.json'))); gg = SO.groups_of(a.source, g, ds, case)
+            s1 = SO.load_stage1(a.source, kb, ds, case, a.setting, a.route, c[(c.ds == ds) & (c.case == case)], gg)
             if s1 is None: rep['note'] = 'no accepted group: nothing to infer'
             else:
                 shape = tuple(s1['shape']); cond = np.zeros(shape, np.float32); marg = np.zeros(shape, np.float32); samp = np.zeros(shape, np.uint8)
                 pc = {str(L['group']): CR.rho_group(L['p_cal']) for L in s1['lesions']}; hosts = {str(L['group']): L.get('S_P') for L in s1['lesions']}; dd = d[(d.ds == ds) & (d.case == case)]
                 for j, w in enumerate(BW.windows(s1, fit)):
                     les = []
-                    for gid in w['meta']['groups']:
+                    for gid in w['meta']['groups']:          # --fit final: the model of all sites (on route OOD with the OOD precision and the organ-level offset)
                         m = dd[dd.group == str(gid)]; X = pd.DataFrame([CR.group_features(m, H.get((key, a.setting, str(gid)), {})) if len(m) else {k: np.nan for k in CR.FEAT}])[CR.FEAT]
-                        pr = M.params(X, a.route, site, scan=key if a.fit == 'fold' else None); les.append(dict(rho=pc[str(gid)], g_in=(float(pr['g_in'][0][0]), pr['g_in'][1], pr['g_in'][2]), g_out=(float(pr['g_out'][0][0]), pr['g_out'][1], pr['g_out'][2])))
+                        pr = M.params(X, a.route, site if a.fit == 'fold' else None, scan=key if a.fit == 'fold' else None); les.append(dict(rho=pc[str(gid)], g_in=(float(pr['g_in'][0][0]), pr['g_in'][1], pr['g_in'][2]), g_out=(float(pr['g_out'][0][0]), pr['g_out'][1], pr['g_out'][2])))
                     r = INF.run_window(w, les, a.samples, rng); bits = np.zeros(len(r['cond']), np.uint8)
                     for i in range(len(r['samples'])): bits[r['reg']] |= (r['samples'][i].astype(np.uint8) << i)
                     for full, vals in ((cond, r['cond'].astype(np.float32)), (marg, r['marg'].astype(np.float32))):
