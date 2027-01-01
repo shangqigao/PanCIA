@@ -109,15 +109,20 @@ def sanity(a):
     O = paths.out_dir('credibility'); OUT = paths.out_dir('v3_read'); fh = open(os.path.join(OUT, 'sanity.txt'), 'w')
     def log(s): print(s); fh.write(s + '\n')
     log(f"Sanity report of the label-free preparation on v3 ({time.strftime('%Y-%m-%d %H:%M:%S')}). No expert label and no truth column is read.")
+    prob = []          # automatic gate (1 Jan 2027): conditions under which the read may follow without a person looking at this report
     qs = lambda v: ' / '.join(f'{x:.2f}' for x in np.quantile(v, [0.1, 0.25, 0.5, 0.75, 0.9])) if len(v) else 'none'
     T = pd.read_csv(os.path.join(O, 'group_table.csv'), dtype={'case': str, 'group': str})
     for src in ('v3', 'v3tf'):
         c, g = SO.tables(src, 'ID'); sc = SO.scans(src, 'ID', g); d = SO.candidates(src, 'ID'); H = SO.host_rows(src, 'ID'); log(f'\n===== {src}: {len(sc)} scans in the stage-1 table; host-relative rows {len(H)}')
         he = [json.loads(l) for f in glob.glob(os.path.join(O, SO.hostgeo_tag(src, 'ID') + '.part*.jsonl')) for l in open(f)]; log(f"host-relative geometry: scans {len(he)}, errors {sum('error' in r for r in he)}")
+        tfm_ = g.tumour_free.astype(str) == 'True'; need = {f'{x}/{y}' for x, y in zip(g.ds[(g.dec_det == 'accepted') & (tfm_ if SO.tumour_free(src) else ~tfm_)], g.case[(g.dec_det == 'accepted') & (tfm_ if SO.tumour_free(src) else ~tfm_)])}
+        if len(need - {r['scan'] for r in he}) > 2 or sum('error' in r for r in he) > 2: prob.append(f"{src}: host-relative geometry missing for {len(need - {r['scan'] for r in he})} scans, errors {sum('error' in r for r in he)}")
         for st in SETTINGS:
             tfm = g.tumour_free.astype(str) == 'True'; acc = g[(g['mode'] == st) & (g.dec_det == 'accepted') & (tfm if SO.tumour_free(src) else ~tfm)]; per = acc.groupby(['ds', 'case']).size()
             reps = [json.load(open(f)) for f in glob.glob(os.path.join(paths.root('outputs'), 'stage2', f'v20_{src}', 'ID', st, '*', '*__report.json'))]; gr = [x for r in reps for w in r['windows'] for x in w['groups']]
             log(f"-- {st}: scans with an accepted group {len(per)} of {len(sc)}; accepted groups {len(acc)} (per scan median {np.median(per) if len(per) else 0:.0f}, largest {per.max() if len(per) else 0}); inference reports {len(reps)} (without an accepted group {sum('note' in r for r in reps)}); groups in the reports {len(gr)}; wrong fit or version {sum(r.get('fit') != 'final' or not r.get('frozen') for r in reps)}")
+            if len(sc) - len(reps) > 2: prob.append(f'{src} {st}: {len(sc) - len(reps)} scans without an inference report')
+            if sum(r.get('fit') != 'final' or not r.get('frozen') for r in reps): prob.append(f'{src} {st}: reports not made with the final models of a frozen version')
             dd = d[d['mode'] == st]; idx = {k: x for k, x in dd.groupby(['ds', 'case', 'group'])}; rows = []; nohost = 0
             for r_ in acc.itertuples():
                 m = idx.get((r_.ds, str(r_.case), str(r_.group))); h = H.get((f'{r_.ds}/{r_.case}', st, str(r_.group)), {}); nohost += not h
@@ -125,14 +130,20 @@ def sanity(a):
             X = pd.DataFrame(rows)[CR.FEAT] if rows else pd.DataFrame(columns=CR.FEAT); Tt = T[T.setting == st][CR.FEAT]
             mis = {k: (float(X[k].isna().mean()), float(Tt[k].isna().mean())) for k in CR.FEAT}; big = {k: v for k, v in mis.items() if abs(v[0] - v[1]) > 0.10}
             log(f"   accepted groups without stage-1 candidate rows {len(acc) - len(rows)}, without a host-relative row {nohost}; features whose missing share differs by more than 0.10 from the TRUE accepted groups of the training scans (here: all accepted groups / training: true groups): " + (', '.join(f'{k} {v[0]:.2f} / {v[1]:.2f}' for k, v in big.items()) or 'none'))
+            if len(acc) - len(rows) > 0: prob.append(f'{src} {st}: {len(acc) - len(rows)} accepted groups without stage-1 candidate rows')
+            if len(acc) and nohost / len(acc) > 0.05: prob.append(f'{src} {st}: {nohost} of {len(acc)} accepted groups without a host-relative row')
             tr = [l for f in glob.glob(os.path.join(O, f'eval_ID_training_{st}.part*.jsonl')) for l_ in open(f) for w in json.loads(l_)['windows'] for l in w['lesions']]
             if gr:
                 log(f"   probability of a tumour (quantiles 0.1 / 0.25 / 0.5 / 0.75 / 0.9): here {qs([x['p_tumour'] for x in gr])}; training (all judged accepted groups) {qs([l['rho'] for l in tr])}")
                 log(f"   predicted mean of g_in: here {qs([x['g_in']['mean'] for x in gr])}; training {qs([l['mu_in'] for l in tr])}")
                 log(f"   predicted mean of g_out: here {qs([x['g_out']['mean'] for x in gr])}; training {qs([l['mu_out'] for l in tr])}")
+                if src == 'v3' and tr:
+                    for nm, a_, b_ in (('g_in', [x['g_in']['mean'] for x in gr], [l['mu_in'] for l in tr]), ('g_out', [x['g_out']['mean'] for x in gr], [l['mu_out'] for l in tr])):
+                        if abs(np.median(a_) - np.median(b_)) > 0.10: prob.append(f'v3 {st}: median predicted {nm} {np.median(a_):.2f} against {np.median(b_):.2f} on the training scans')
                 vm = [w['volume_ml'][1] for r in reps for w in r['windows']]; vc = [w['volume_ml_if_tumours'][1] for r in reps for w in r['windows']]
                 log(f"   window volume, median of the distribution (ml): with the probability of a tumour {qs(vm)}; if the groups are tumours {qs(vc)}; mean probability of no tumour in a window {np.mean([w['p_no_tumour'] for r in reps for w in r['windows']]):.2f}")
-    log('\nRead next: caffeinate -i bash run_s2_v3_read.sh (once).'); fh.close()
+    log('\nAutomatic gate (no more than 2 scans per outline without geometry or report; final models of a frozen version; every accepted group with stage-1 rows; at most 5 % of the groups without a host-relative row; median predicted g_in and g_out within 0.10 of the training scans):')
+    log('GATE: PASSED' if not prob else 'GATE: NOT PASSED\n   ' + '\n   '.join(prob)); fh.close()
 
 
 def main():
