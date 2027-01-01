@@ -19,7 +19,7 @@ def main():
     d = CR.stage1_candidates(); d = d[d['mode'] == a.setting]; H = CR.host_rows(a.route) or CR.host_rows('ID'); worst = 0.0; nw = 0
     for ds, case in picks:
         if time.time() - t00 > a.budget: break
-        key = f'{ds}/{case}'; site = EX.SITE_OF[ds]; fit = json.load(open(os.path.join(paths.out_dir('validation_g2', 'folds'), f'fit_{site}.json'))); gg = g[(g.ds == ds) & (g.case == case) & (g.tumour_free.astype(str) != 'True')]
+        key = f'{ds}/{case}'; site = EX.SITE_OF[ds]; fit = json.load(open(paths.fold_fit(site))); gg = g[(g.ds == ds) & (g.case == case) & (g.tumour_free.astype(str) != 'True')]
         s1 = BW.load_stage1(kb, ds, case, a.setting, a.route, c[(c.ds == ds) & (c.case == case)], gg)
         if s1 is None: continue
         E = SB.expert(ds, case, tuple(s1['shape'])); acc = gg[(gg['mode'] == a.setting) & (gg.dec_det == 'accepted')]; truth = {str(r_.group): str(r_.truth) for r_ in acc.itertuples()}

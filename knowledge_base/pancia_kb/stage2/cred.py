@@ -202,7 +202,7 @@ def latent_mean(p):
 
 def field_fit():
     """sigma_zeta and ell of the residual field (knowledge_base/stage2/stage2_field_fit.json, fitted by s2v_field_fit2.py)"""
-    f = json.load(open(paths.fit_path('stage2_field_fit.json'))); return float(f['sigma_zeta']), float(f['ell_mm'])
+    f = json.load(open(paths.param_path('stage2_field_fit.json'))); return float(f['sigma_zeta']), float(f['ell_mm'])
 
 # ---------------------------------------------------------------------------------------------------------------- use on a window
 def rho_group(p_cal):
@@ -234,10 +234,11 @@ class Model:
     precision and tau fitted without that site are used."""
     def __init__(self, path=None):
         import joblib
-        f = path or os.environ.get('PANCIA_CRED_MODEL') or os.path.join(paths.out_dir('credibility'), 'cred_model.joblib')          # the pickle is tied to the machine that fitted it
+        fz = paths.frozen_dir()          # a frozen version is read from its folder and checked against its manifest (frozen.verify)
+        f = path or os.environ.get('PANCIA_CRED_MODEL') or (os.path.join(fz, 'cred_model.joblib') if fz else os.path.join(paths.out_dir('credibility'), 'cred_model.joblib'))          # the pickle is tied to the machine that fitted it
         try: J = joblib.load(f)
         except Exception as ex:          # the pickled trees are tied to the numpy / scikit-learn of the machine that fitted them
-            raise RuntimeError(f'{f} cannot be read here ({type(ex).__name__}: {ex}); fit it on this machine: python s2c_cred_fit.py --final') from ex
+            raise RuntimeError(f'{f} cannot be read here ({type(ex).__name__}: {ex}); ' + ('a frozen model is read on the machine that froze it' if fz else 'fit it on this machine: python s2c_cred_fit.py --final')) from ex
         self.models, self.loso, self.fit = J['models'], J.get('loso', {}), J['fit']
         self.folds, self.fold_of = J.get('folds', {}), J.get('fold_of', {})
 

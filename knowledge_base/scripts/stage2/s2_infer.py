@@ -35,7 +35,8 @@ def main():
     assert 0 <= a.samples <= 8, 'samples are stored as the bits of one byte'
     import pandas as pd, nibabel as nib
     from pancia_kb import KnowledgeBase
-    from pancia_kb.stage2 import paths, bwin as BW, expert as EX, cred as CR, infer as INF
+    from pancia_kb.stage2 import paths, bwin as BW, expert as EX, cred as CR, infer as INF, frozen as FZ
+    fzman = FZ.verify()          # frozen version (PANCIA_S2_FROZEN): parameter files and core code must equal the manifest
     O = paths.out_dir(a.out, a.route, a.setting); logf = open(os.path.join(O, f'infer.part{a.part}.log'), 'a'); t00 = time.time()
     def log(s): print(s, flush=True); logf.write(s + '\n'); logf.flush()
     if a.scans in ('scoring', 'training'):
@@ -48,6 +49,7 @@ def main():
     picks = [p for i, p in enumerate(pool) if i % a.parts == a.part]
     if a.only: picks = [p for p in pool if f'{p[0]}/{p[1]}' == a.only]
     todo = [p for p in picks if a.redo or not os.path.exists(os.path.join(O, p[0], p[1] + '__report.json'))]
+    log('frozen version ' + (f"{fzman['version']} ({fzman['frozen']}), verified" if fzman else 'none: working copies of the fitted files'))
     log(f'=== s2_infer route {a.route} setting {a.setting} fit {a.fit} part {a.part}/{a.parts}: {len(todo)} of {len(picks)} scans to do; samples {a.samples}; field {CR.field_fit()}')
     kb = KnowledgeBase.load(os.path.join(paths.kb_dir(), 'knowledge_base')); R_ = os.path.join(BW.LED(), BW.RUNS[a.route]); M = CR.Model()
     c = pd.read_csv(os.path.join(R_, 'cands.csv'), low_memory=False); g = pd.read_csv(os.path.join(R_, 'groups.csv'), low_memory=False)
@@ -57,9 +59,9 @@ def main():
         key = f'{ds}/{case}'
         if time.time() - t00 > a.budget: log('budget reached'); break
         t0 = time.time(); site = EX.SITE_OF[ds]; rng = np.random.default_rng(zlib.crc32(f'{key}|{a.setting}|{a.route}'.encode())); os.makedirs(os.path.join(O, ds), exist_ok=True); base = os.path.join(O, ds, case)
-        rep = dict(scan=key, site=site, route=a.route, setting=a.setting, fit=a.fit, model='graph v20, 31 Dec 2026', field=dict(zip(('sigma_zeta', 'ell_mm'), CR.field_fit())), kappa=CR.KT, windows=[])
+        rep = dict(scan=key, site=site, route=a.route, setting=a.setting, fit=a.fit, model='graph v20, 31 Dec 2026', frozen=(dict(version=fzman['version'], frozen=fzman['frozen']) if fzman else None), field=dict(zip(('sigma_zeta', 'ell_mm'), CR.field_fit())), kappa=CR.KT, windows=[])
         try:
-            fit = json.load(open(os.path.join(paths.out_dir('validation_g2', 'folds'), f'fit_{site}.json') if a.fit == 'fold' else paths.fit_path('stage2_fit_g2.json'))); gg = g[(g.ds == ds) & (g.case == case) & (g.tumour_free.astype(str) != 'True')]
+            fit = json.load(open(paths.fold_fit(site) if a.fit == 'fold' else paths.param_path('stage2_fit_g2.json'))); gg = g[(g.ds == ds) & (g.case == case) & (g.tumour_free.astype(str) != 'True')]
             s1 = BW.load_stage1(kb, ds, case, a.setting, a.route, c[(c.ds == ds) & (c.case == case)], gg)
             if s1 is None: rep['note'] = 'no accepted group: nothing to infer'
             else:
